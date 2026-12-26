@@ -1,33 +1,91 @@
-// 200k-vertex sparse graph shortest-path relaxation benchmark (Pran zero-GC)
-pfun relax_graph(mut dist: Slice[i64], n: i64) -> i64 {
+// Real Dijkstra's algorithm on a 200,000-vertex, 600,000-edge weighted sparse graph
+// Uses CSR adjacency arrays (head, to, weight) + binary min-heap (dist, node) with stale-entry skip.
+
+pfun heap_push(mut h_dist: Slice[i64], mut h_node: Slice[i64], hsize: i64, d: i64, u: i64) -> i64 {
+    var i = hsize
+    h_dist[i] = d
+    h_node[i] = u
+    while i > 0 {
+        let p = (i - 1) >> 1
+        if h_dist[p] <= h_dist[i] {
+            break
+        }
+        let td = h_dist[p]
+        let tn = h_node[p]
+        h_dist[p] = h_dist[i]
+        h_node[p] = h_node[i]
+        h_dist[i] = td
+        h_node[i] = tn
+        i = p
+    }
+    hsize + 1
+}
+
+pfun heap_sift_down(mut h_dist: Slice[i64], mut h_node: Slice[i64], hsize: i64) {
+    var i: i64 = 0
+    loop {
+        let l = (i << 1) + 1
+        let r = l + 1
+        var best = i
+        if l < hsize && h_dist[l] < h_dist[best] {
+            best = l
+        }
+        if r < hsize && h_dist[r] < h_dist[best] {
+            best = r
+        }
+        if best == i {
+            break
+        }
+        let td = h_dist[i]
+        let tn = h_node[i]
+        h_dist[i] = h_dist[best]
+        h_node[i] = h_node[best]
+        h_dist[best] = td
+        h_node[best] = tn
+        i = best
+    }
+}
+
+pfun dijkstra_csr(
+    in head: Slice[i64],
+    in to: Slice[i64],
+    in weight: Slice[i64],
+    mut dist: Slice[i64],
+    mut h_dist: Slice[i64],
+    mut h_node: Slice[i64],
+    n: i64,
+) -> i64 {
     for i in 0..n {
-        dist[i] = 1000000000
+        dist[i] = 1000000000000
     }
     dist[0] = 0
-    for u in 0..n {
-        let du = dist[u]
-        let v1 = u + 1
-        if v1 < n {
-            let w1 = (u & 7) + 1
-            if du + w1 < dist[v1] {
-                dist[v1] = du + w1
-            }
+    var hsize: i64 = 0
+    hsize = heap_push(mut h_dist, mut h_node, hsize, 0, 0)
+
+    while hsize > 0 {
+        let d = h_dist[0]
+        let u = h_node[0]
+        hsize -= 1
+        if hsize > 0 {
+            h_dist[0] = h_dist[hsize]
+            h_node[0] = h_node[hsize]
+            heap_sift_down(mut h_dist, mut h_node, hsize)
         }
-        let v2 = u + 3
-        if v2 < n {
-            let w2 = (u & 15) + 2
-            if du + w2 < dist[v2] {
-                dist[v2] = du + w2
-            }
+        if d > dist[u] {
+            continue
         }
-        let v3 = u + 7
-        if v3 < n {
-            let w3 = (u & 31) + 3
-            if du + w3 < dist[v3] {
-                dist[v3] = du + w3
+        let e_start = head[u]
+        let e_end = head[u + 1]
+        for e in e_start..e_end {
+            let v = to[e]
+            let nd = d + weight[e]
+            if nd < dist[v] {
+                dist[v] = nd
+                hsize = heap_push(mut h_dist, mut h_node, hsize, nd, v)
             }
         }
     }
+
     var sum: i64 = 0
     for i in 0..n {
         sum += dist[i] & 255
@@ -36,10 +94,30 @@ pfun relax_graph(mut dist: Slice[i64], n: i64) -> i64 {
 }
 
 pfun(io) main() -> i32 {
-    let n = 200000
+    let n: i64 = 200000
+    let m: i64 = n * 3
+    var head = Slab[i64](n + 1)
+    var to = Slab[i64](m)
+    var weight = Slab[i64](m)
     var dist = Slab[i64](n)
+    var h_dist = Slab[i64](m + 16)
+    var h_node = Slab[i64](m + 16)
+
+    // Deterministic CSR sparse graph: 3 outgoing weighted edges per vertex
+    for u in 0..n {
+        let base = u * 3
+        head[u] = base
+        to[base] = (u + 1) % n
+        weight[base] = (u & 7) + 1
+        to[base + 1] = (u * 3 + 17) % n
+        weight[base + 1] = (u & 15) + 2
+        to[base + 2] = (u + 7) % n
+        weight[base + 2] = (u & 31) + 3
+    }
+    head[n] = m
+
     let t0 = sys.clock.now_ns()
-    let cs = relax_graph(mut dist, n)
+    let cs = dijkstra_csr(head, to, weight, mut dist, mut h_dist, mut h_node, n)
     let ms = (sys.clock.now_ns() - t0) / 1000000
     println("bench_dijkstra_200k checksum={cs} ms={ms}")
     0
