@@ -92,7 +92,9 @@ pub struct LlvmCodegen {
     cur_fn_name: String,
     cur_is_replay: bool,
     cur_is_gpu: bool,
+    cur_is_checkfree: bool,
     cur_fast_math: bool,
+    cur_gc_roots: usize,
     loop_break_lbls: Vec<String>,
     loop_cont_lbls: Vec<String>,
     defers: Vec<Expr>,
@@ -123,7 +125,9 @@ impl LlvmCodegen {
             cur_fn_name: String::new(),
             cur_is_replay: false,
             cur_is_gpu: false,
+            cur_is_checkfree: false,
             cur_fast_math: false,
+            cur_gc_roots: 0,
             loop_break_lbls: Vec::new(),
             loop_cont_lbls: Vec::new(),
             defers: Vec::new(),
@@ -262,6 +266,7 @@ impl LlvmCodegen {
         } else if self.opts.target == TargetKind::Amdgpu {
             self.out.push_str("declare i32 @llvm.amdgcn.workitem.id.x()\n");
             self.out.push_str("declare i32 @llvm.amdgcn.workgroup.id.x()\n");
+            self.out.push_str("declare ptr addrspace(4) @llvm.amdgcn.dispatch.ptr()\n");
             self.out.push_str("declare float @llvm.fma.f32(float, float, float)\n\n");
         } else if self.opts.target == TargetKind::Wasm {
             self.out.push_str("declare float @llvm.sqrt.f32(float)\n");
@@ -391,6 +396,7 @@ impl LlvmCodegen {
             "declare i64 @pran_clock_ns()",
             "declare void @pran_sleep_us(i64)",
             "declare void @pran_panic_err(ptr)",
+            "declare void @pran_bounds_panic(i64, i64)",
             "declare void @pran_print_str(ptr)",
             "declare void @pran_print_i64(i64)",
             "declare void @pran_print_u32(i32)",
@@ -400,9 +406,12 @@ impl LlvmCodegen {
             "declare void @pran_print_nl()",
             "declare ptr @pran_gc_alloc(i64)",
             "declare void @pran_gc_collect()",
+            "declare void @pran_gc_push_root(ptr)",
+            "declare void @pran_gc_pop_roots(i64)",
             "declare i64 @pran_gc_cycles()",
             "declare i64 @pran_gc_live_bytes()",
             "declare i64 @pran_gc_freed_bytes()",
+            "declare i64 @pran_gc_old_bytes()",
             "declare void @pran_gc_storm_start(i32)",
             "declare void @pran_gc_storm_stop()",
             "declare i64 @pran_atomic_load_acq(ptr)",
@@ -621,7 +630,9 @@ impl LlvmCodegen {
         self.cur_fn_name = f.name.clone();
         self.cur_is_replay = f.attrs.is_replay;
         self.cur_is_gpu = f.attrs.is_gpu;
+        self.cur_is_checkfree = f.attrs.is_checkfree;
         self.cur_fast_math = self.opts.fast_math || f.attrs.is_fastmath;
+        self.cur_gc_roots = 0;
 
         let is_main = f.name == "main" && self.opts.target == TargetKind::Native && !self.opts.is_lib;
         let ret_vt = if is_main {
@@ -775,6 +786,12 @@ impl LlvmCodegen {
 
         if !self.terminated {
             self.emit_defers()?;
+            if self.cur_gc_roots > 0 && !self.opts.no_gc && self.opts.target == TargetKind::Native {
+                self.body_ir.push_str(&format!(
+                    "  call void @pran_gc_pop_roots(i64 {})\n",
+                    self.cur_gc_roots
+                ));
+            }
             if let Some(ref mv) = mark_var {
                 self.body_ir
                     .push_str(&format!("  call void @pran_bucket_reset(i64 {})\n", mv));
@@ -1074,6 +1091,15 @@ impl LlvmCodegen {
                 let a = self.emit_alloca(&final_vt.llvm());
                 self.body_ir
                     .push_str(&format!("  store {} {}, ptr {}\n", final_vt.llvm(), cv, a));
+                if !self.opts.no_gc
+                    && self.opts.target == TargetKind::Native
+                    && matches!(final_vt, ValType::Ptr)
+                    && Self::is_gc_alloc_expr(expr)
+                {
+                    self.body_ir
+                        .push_str(&format!("  call void @pran_gc_push_root(ptr {})\n", a));
+                    self.cur_gc_roots += 1;
+                }
                 self.locals.insert(name.clone(), (a, final_vt));
                 Ok(())
             }
@@ -1083,6 +1109,12 @@ impl LlvmCodegen {
             }
             Stmt::Return { expr, .. } => {
                 self.emit_defers()?;
+                if self.cur_gc_roots > 0 && !self.opts.no_gc && self.opts.target == TargetKind::Native {
+                    self.body_ir.push_str(&format!(
+                        "  call void @pran_gc_pop_roots(i64 {})\n",
+                        self.cur_gc_roots
+                    ));
+                }
                 if let Some(e) = expr {
                     let (v, vt) = self.emit_expr(e)?;
                     let cv = self.coerce(&v, &vt, &self.cur_ret.clone());
@@ -1833,9 +1865,56 @@ impl LlvmCodegen {
         Ok((cv, res_vt))
     }
 
+    fn is_gc_alloc_expr(expr: &Expr) -> bool {
+        if let Expr::Call { callee, .. } = expr {
+            if let Some(n) = Self::path_of(callee) {
+                return n == "std.gc.alloc" || n == "pran_gc_alloc";
+            }
+        }
+        false
+    }
+
     fn emit_index_ptr(&mut self, arr: &Expr, index: &Expr) -> Result<(String, ValType), String> {
         let (iv, it) = self.emit_expr(index)?;
         let i64v = self.coerce(&iv, &it, &ValType::I64);
+
+        // Helper closure-style length lookup for runtime bounds checking
+        let len_alloca_opt: Option<String> = match arr {
+            Expr::Ident(vname, _) => self.local_lens.get(vname).cloned(),
+            Expr::Field { target, .. } => {
+                if let Expr::Ident(vname, _) = target.as_ref() {
+                    self.local_lens.get(vname).cloned()
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        if !self.cur_is_checkfree && !self.cur_is_gpu && self.opts.target == TargetKind::Native {
+            if let Some(ref la) = len_alloca_opt {
+                let len_v = self.next_tmp();
+                let oob = self.next_tmp();
+                let ok_lbl = self.next_lbl("bc_ok");
+                let bad_lbl = self.next_lbl("bc_oob");
+                self.body_ir
+                    .push_str(&format!("  {} = load i64, ptr {}\n", len_v, la));
+                self.body_ir.push_str(&format!(
+                    "  {} = icmp uge i64 {}, {}\n",
+                    oob, i64v, len_v
+                ));
+                self.body_ir.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    oob, bad_lbl, ok_lbl
+                ));
+                self.body_ir.push_str(&format!("{}:\n", bad_lbl));
+                self.body_ir.push_str(&format!(
+                    "  call void @pran_bounds_panic(i64 {}, i64 {})\n  unreachable\n",
+                    i64v, len_v
+                ));
+                self.body_ir.push_str(&format!("{}:\n", ok_lbl));
+            }
+        }
 
         // SoA indexing: world.x[i]
         if let Expr::Field { target, field, .. } = arr {
@@ -2232,7 +2311,22 @@ impl LlvmCodegen {
                 self.body_ir
                     .push_str(&format!("  {} = call i32 @llvm.nvvm.read.ptx.sreg.ntid.x()\n", t));
             } else {
-                return Ok(("64".to_string(), ValType::I32));
+                // AMDGPU HSA dispatch packet offset 4 holds uint16_t workgroup_size_x
+                let dp = self.next_tmp();
+                let gep = self.next_tmp();
+                let w16 = self.next_tmp();
+                self.body_ir
+                    .push_str(&format!("  {} = call ptr addrspace(4) @llvm.amdgcn.dispatch.ptr()\n", dp));
+                self.body_ir.push_str(&format!(
+                    "  {} = getelementptr i8, ptr addrspace(4) {}, i64 4\n",
+                    gep, dp
+                ));
+                self.body_ir.push_str(&format!(
+                    "  {} = load i16, ptr addrspace(4) {}, align 2\n",
+                    w16, gep
+                ));
+                self.body_ir
+                    .push_str(&format!("  {} = zext i16 {} to i32\n", t, w16));
             }
             return Ok((t, ValType::I32));
         }
@@ -2310,6 +2404,29 @@ impl LlvmCodegen {
                 let gp = self.next_tmp();
                 self.body_ir.push_str(&format!("  {} = getelementptr i64, ptr {}, i64 {}\n", gp, bp, i64v));
                 self.body_ir.push_str(&format!("  store i64 {}, ptr {}\n", v64, gp));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "mem_load_f32" => {
+                let (b, bt) = self.emit_expr(&args[0].expr)?;
+                let (i, it) = self.emit_expr(&args[1].expr)?;
+                let bp = self.coerce(&b, &bt, &ValType::Ptr);
+                let i64v = self.coerce(&i, &it, &ValType::I64);
+                let gp = self.next_tmp();
+                let r = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = getelementptr float, ptr {}, i64 {}\n", gp, bp, i64v));
+                self.body_ir.push_str(&format!("  {} = load float, ptr {}\n", r, gp));
+                return Ok((r, ValType::F32));
+            }
+            "mem_store_f32" => {
+                let (b, bt) = self.emit_expr(&args[0].expr)?;
+                let (i, it) = self.emit_expr(&args[1].expr)?;
+                let (v, vt) = self.emit_expr(&args[2].expr)?;
+                let bp = self.coerce(&b, &bt, &ValType::Ptr);
+                let i64v = self.coerce(&i, &it, &ValType::I64);
+                let vf = self.coerce(&v, &vt, &ValType::F32);
+                let gp = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = getelementptr float, ptr {}, i64 {}\n", gp, bp, i64v));
+                self.body_ir.push_str(&format!("  store float {}, ptr {}\n", vf, gp));
                 return Ok(("0".to_string(), ValType::Void));
             }
             "atomic_load_acq" | "pran_atomic_load_acq" => {
@@ -2490,6 +2607,12 @@ impl LlvmCodegen {
                 let t = self.next_tmp();
                 self.body_ir
                     .push_str(&format!("  {} = call i64 @pran_gc_freed_bytes()\n", t));
+                return Ok((t, ValType::I64));
+            }
+            "std.gc.old_bytes" | "pran_gc_old_bytes" => {
+                let t = self.next_tmp();
+                self.body_ir
+                    .push_str(&format!("  {} = call i64 @pran_gc_old_bytes()\n", t));
                 return Ok((t, ValType::I64));
             }
             "std.gc.storm_start" | "pran_gc_storm_start" => {
@@ -2716,10 +2839,49 @@ impl LlvmCodegen {
             evaluated.push((v, vt, expected, len_loaded));
         }
 
-        // --dev FFI lie detector for @readonly
+        // --dev FFI lie detector for @readonly and @no_alias
         let mut ro_checks: Vec<(String, String, String)> = Vec::new();
         if self.opts.dev && is_extern && self.opts.target == TargetKind::Native {
             if let Some((guarantees, pattrs)) = self.extern_guarantees.get(name).cloned() {
+                if guarantees.iter().any(|g| g == "no_alias") {
+                    let mut slice_ranges: Vec<(String, String)> = Vec::new();
+                    for (v, vt, _exp, len_opt) in &evaluated {
+                        if matches!(vt, ValType::Slice(_)) {
+                            if let Some(lv) = len_opt {
+                                let eb = match vt {
+                                    ValType::Slice(s) if s == "f64" => 8,
+                                    _ => 4,
+                                };
+                                let bytes = self.next_tmp();
+                                self.body_ir.push_str(&format!(
+                                    "  {} = mul i64 {}, {}\n",
+                                    bytes, lv, eb
+                                ));
+                                slice_ranges.push((v.clone(), bytes));
+                            }
+                        }
+                    }
+                    if slice_ranges.len() >= 2 {
+                        let (sname, slen) = self.intern_str(name);
+                        let gp = self.next_tmp();
+                        self.body_ir.push_str(&format!(
+                            "  {} = getelementptr [{} x i8], ptr {}, i64 0, i64 0\n",
+                            gp, slen, sname
+                        ));
+                        for i in 0..slice_ranges.len() {
+                            for j in (i + 1)..slice_ranges.len() {
+                                self.body_ir.push_str(&format!(
+                                    "  call void @pran_dev_check_no_alias(ptr {}, ptr {}, i64 {}, ptr {}, i64 {})\n",
+                                    gp,
+                                    slice_ranges[i].0,
+                                    slice_ranges[i].1,
+                                    slice_ranges[j].0,
+                                    slice_ranges[j].1
+                                ));
+                            }
+                        }
+                    }
+                }
                 if guarantees.iter().any(|g| g == "readonly") {
                     for (i, (v, vt, _exp, len_opt)) in evaluated.iter().enumerate() {
                         let is_ro = pattrs
