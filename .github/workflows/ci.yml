@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system toolchains (LLVM, LLD, GCC, JDK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm lld gcc default-jdk-headless binutils
+          opt --version | head -n 2
+          llc --version | head -n 2
+          gcc --version | head -n 1
+          javac -version
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify C11 runtime (GC and PRAN_NO_GC)
+        run: |
+          mkdir -p /tmp/pran_rt_ci
+          gcc -std=c11 -O3 -Wall -Wextra -c runtime/pran_rt.c -o /tmp/pran_rt_ci/rt_gc.o
+          gcc -std=c11 -O3 -Wall -Wextra -DPRAN_NO_GC -c runtime/pran_rt.c -o /tmp/pran_rt_ci/rt_nogc.o
+
+      - name: Build pranc (release)
+        run: cargo build --release
+
+      - name: Run full verification suite
+        run: bash scripts/verify_all.sh
+
+      - name: Build and inspect target artifacts & zero-GC/JVM symbols
+        run: |
+          ./target/release/pranc build examples/nogc_cli.pran --bundle=nogc --release -o /tmp/nogc_cli
+          ./target/release/pranc build examples/jvm_lift_demo.pran --bundle=nogc --release -o /tmp/jvm_lift_demo
+          ./target/release/pranc build examples/wasm_and_lib.pran --target=wasm -o /tmp/wasm_and_lib.wasm
+          ./target/release/pranc build examples/wasm_and_lib.pran --lib -o /tmp/libpran_demo.so
+          ./target/release/pranc build examples/gpu_saxpy.pran --target=gpu -o /tmp/gpu_saxpy.ptx
+          ./target/release/pranc build examples/gpu_saxpy.pran --target=amdgpu -o /tmp/gpu_saxpy.s
+          bash scripts/check_artifacts.sh
