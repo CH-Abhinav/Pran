@@ -1,0 +1,37 @@
+soa struct Particle {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
+extern "sim_aux.h" {
+    guarantee(no_gc, no_io, readonly, no_alias)
+    fun wind_bias(@readonly in vx: Slice[f32]) -> f32
+}
+
+@checkfree
+pfun step_particles(mut px: Slice[f32], in vx: Slice[f32], dt: f32) -> f64 {
+    let bias = wind_bias(vx)
+    var acc: f64 = 0.0
+    if px.len == vx.len {
+        for i in 0..px.len {
+            let next = px[i] + (vx[i] + bias) * dt
+            px[i] = next
+            acc = acc + (next as f64)
+        }
+    }
+    acc
+}
+
+fun main() {
+    let text = std.fs.read_to_string("examples/sim.json")
+    let dt = std.json.get_f64(text, "dt") as f32
+    var world = Slab[Particle](1024)
+    for i in 0..1024 {
+        world.x[i] = (i as f32) * 0.1f32
+        world.vx[i] = 1.5f32
+    }
+    let total = step_particles(mut world.x, world.vx, dt)
+    println("world_sim dt={dt} total={total}")
+}

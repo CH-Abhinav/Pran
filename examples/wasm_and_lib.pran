@@ -1,0 +1,13 @@
+@export_c
+pub pfun pran_add_mul(a: f32, b: f32, c: f32) -> f32 {
+    a * b + c
+}
+
+@export_c
+pub pfun pran_sum_sq(n: i64) -> i64 {
+    var acc: i64 = 0
+    for i in 0..n {
+        acc += i * i
+    }
+    acc
+}

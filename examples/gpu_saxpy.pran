@@ -1,0 +1,10 @@
+@gpu
+pfun saxpy_kernel(a: f32, in x: ptr, mut y: ptr, n: i32) {
+    let tid = gpu_tid_x()
+    let bid = gpu_bid_x()
+    let bdim = gpu_bdim_x()
+    let idx = bid * bdim + tid
+    if idx < n {
+        let _r = fma_f32(a, 1.0, 2.0)
+    }
+}

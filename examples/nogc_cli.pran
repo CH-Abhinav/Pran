@@ -1,0 +1,19 @@
+pfun fib(n: i64) -> i64 {
+    if n <= 1 {
+        return n
+    }
+    var a: i64 = 0
+    var b: i64 = 1
+    for i in 2..=n {
+        let next = a + b
+        a = b
+        b = next
+    }
+    b
+}
+
+pfun(io) main() -> i32 {
+    let r = fib(30)
+    println("nogc fib(30)={r}")
+    0
+}

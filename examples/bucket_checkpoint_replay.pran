@@ -1,0 +1,17 @@
+pfun(io) use_bucket() -> i64 {
+    let base = bucket.used_bytes()
+    let cp = bucket.checkpoint()
+    var scratch = Bucket[f32](4096)
+    scratch[0] = 42.0
+    let peak = bucket.used_bytes()
+    bucket.rollback(cp)
+    let after = bucket.used_bytes()
+    let delta = after - base
+    println("base={base} peak={peak} after={after} delta={delta}")
+    delta
+}
+
+pfun(io) main() -> i32 {
+    let d = use_bucket()
+    d as i32
+}

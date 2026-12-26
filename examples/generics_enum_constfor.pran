@@ -1,0 +1,33 @@
+struct Pair[A, B] {
+    pub first: A,
+    pub second: B,
+}
+
+enum Op {
+    Add(i64, i64),
+    Neg(i64),
+    Zero,
+}
+
+pfun eval(op: Op) -> i64 {
+    match op {
+        Op::Add(a, b) => a + b,
+        Op::Neg(x) => 0 - x,
+        Op::Zero => 0,
+    }
+}
+
+pfun id_val[T](x: T) -> T {
+    x
+}
+
+fun main() {
+    let p = Pair[i64, i64] { first: 10, second: 32 }
+    let v = eval(Op::Add(p.first, p.second))
+    var acc: i64 = 0
+    const for k in 0..4 {
+        acc += k
+    }
+    let idv = id_val[i64](v + acc)
+    println("generics_enum_constfor={idv}")
+}

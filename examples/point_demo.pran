@@ -1,0 +1,20 @@
+struct Point {
+    pub(read) x: f32,
+    pub y: f32,
+}
+
+impl Point {
+    new(x: f32, y: f32 = 0.0) -> Point {
+        Point { x: x, y: y }
+    }
+
+    pfun length_sq(in self) -> f32 {
+        self.x * self.x + self.y * self.y
+    }
+}
+
+fun main() {
+    let p = Point(3.0, 4.0)
+    let lsq = p.length_sq()
+    println("point=({p.x}, {p.y}) len_sq={lsq}")
+}

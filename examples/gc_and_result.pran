@@ -1,0 +1,23 @@
+fun maybe_div(a: i64, b: i64) -> i64 ! Error {
+    if b == 0 {
+        return Err(1)
+    }
+    Ok(a / b)
+}
+
+fun compute_chain(x: i64) -> i64 ! Error {
+    let q = maybe_div(x, 2)?
+    Ok(q + 10)
+}
+
+fun main() {
+    let _p = std.gc.alloc(1024)
+    std.gc.collect()
+    let cycles = std.gc.cycles()
+    let res = compute_chain(40)
+    let out = match res {
+        Ok(v) => v,
+        Err(_e) => -1,
+    }
+    println("gc_and_result out={out} cycles={cycles}")
+}
