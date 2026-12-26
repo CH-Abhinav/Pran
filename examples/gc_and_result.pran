@@ -10,14 +10,30 @@ fun compute_chain(x: i64) -> i64 ! Error {
     Ok(q + 10)
 }
 
+fun alloc_and_drop() {
+    let _garbage = std.gc.alloc(2048)
+}
+
 fun main() {
-    let _p = std.gc.alloc(1024)
+    // Rooted GC object survives multiple minor cycles and promotes to old-gen
+    let rooted = std.gc.alloc(1024)
+    mem_store_i64(rooted, 0, 123456789)
+    // Unrooted GC allocation from inner frame is popped on return and reclaimed
+    alloc_and_drop()
+
     std.gc.collect()
+    std.gc.collect()
+    std.gc.collect()
+
     let cycles = std.gc.cycles()
+    let old_bytes = std.gc.old_bytes()
+    let freed_bytes = std.gc.freed_bytes()
+    let survived_val = mem_load_i64(rooted, 0)
+
     let res = compute_chain(40)
     let out = match res {
         Ok(v) => v,
         Err(_e) => -1,
     }
-    println("gc_and_result out={out} cycles={cycles}")
+    println("gc_and_result out={out} cycles={cycles} old_bytes={old_bytes} freed_bytes={freed_bytes} survived={survived_val}")
 }

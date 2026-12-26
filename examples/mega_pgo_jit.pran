@@ -1,4 +1,8 @@
-// 50M 8-type skewed megamorphic dispatch via Runtime-PGO + Cranelift JIT
+// Real 50M 8-type skewed megamorphic dispatch via Runtime-PGO + Cranelift AST inlining
+// Profiles types at runtime (no hardcoded hot IDs), registers real Pran `pfun` AST bodies,
+// inlines the profiled top-2 hot bodies into the Cranelift loop, and verifies exact equality
+// against unspecialized vtable indirect calls.
+
 pfun op0(x: i64) -> i64 { x * 3 + 11 }
 pfun op1(x: i64) -> i64 { x * 10 + 12 }
 pfun op2(x: i64) -> i64 { x * 17 + 13 }
@@ -9,9 +13,12 @@ pfun op6(x: i64) -> i64 { x * 45 + 17 }
 pfun op7(x: i64) -> i64 { x * 52 + 18 }
 
 fun main() -> i64 {
-    let n = 5000000
-    let types = alloc_bytes(n * 8)
+    let batch = 5000000
+    let rounds = 10
+    let types = alloc_bytes(batch * 8)
     let vt = alloc_bytes(8 * 8)
+    let hot_out = alloc_bytes(2 * 8)
+
     mem_store_i64(vt, 0, fn_ptr(op0))
     mem_store_i64(vt, 1, fn_ptr(op1))
     mem_store_i64(vt, 2, fn_ptr(op2))
@@ -21,21 +28,50 @@ fun main() -> i64 {
     mem_store_i64(vt, 6, fn_ptr(op6))
     mem_store_i64(vt, 7, fn_ptr(op7))
 
+    // Register real Pran AST bodies (zero formulas hardcoded in the compiler)
+    let _r0 = pran_jit_pgo_register_op(0, r"pfun op0(x: i64) -> i64 { x * 3 + 11 }")
+    let _r1 = pran_jit_pgo_register_op(1, r"pfun op1(x: i64) -> i64 { x * 10 + 12 }")
+    let _r2 = pran_jit_pgo_register_op(2, r"pfun op2(x: i64) -> i64 { x * 17 + 13 }")
+    let _r3 = pran_jit_pgo_register_op(3, r"pfun op3(x: i64) -> i64 { x * 24 + 14 }")
+    let _r4 = pran_jit_pgo_register_op(4, r"pfun op4(x: i64) -> i64 { x * 31 + 15 }")
+    let _r5 = pran_jit_pgo_register_op(5, r"pfun op5(x: i64) -> i64 { x * 38 + 16 }")
+    let _r6 = pran_jit_pgo_register_op(6, r"pfun op6(x: i64) -> i64 { x * 45 + 17 }")
+    let _r7 = pran_jit_pgo_register_op(7, r"pfun op7(x: i64) -> i64 { x * 52 + 18 }")
+
     // Skewed profile: type 2 (50%), type 6 (35%), others (15%)
-    for i in 0..n {
+    for i in 0..batch {
         let r = i % 20
         let tid = if r < 10 { 2 } else { if r < 17 { 6 } else { r & 7 } }
         mem_store_i64(types, i, tid)
     }
 
-    let pgo_fp = pran_jit_pgo_compile_mega(2, 6)
+    // Real runtime profiling discovers top-2 hot types from the first 100,000 samples
+    let pgo_fp = pran_jit_pgo_profile_and_compile(types, 100000, vt, 8, hot_out)
     let jit_us = pran_last_jit_us()
+    let hot0 = mem_load_i64(hot_out, 0)
+    let hot1 = mem_load_i64(hot_out, 1)
+
+    // Execute 10 * 5M = 50,000,000 real dispatches
     let t0 = sys.clock.now_ns()
-    let checksum = call_fn3(pgo_fp, types, n, vt)
+    var checksum: i64 = 0
+    for _rd in 0..rounds {
+        checksum += call_fn3(pgo_fp, types, batch, vt)
+    }
     let ms = (sys.clock.now_ns() - t0) / 1000000
+
+    // Verify exact equivalence against direct interpreter-style dispatch on first 10,000 items
+    let jit_check = call_fn3(pgo_fp, types, 10000, vt)
+    var ref_check: i64 = 0
+    for i in 0..10000 {
+        let tid = mem_load_i64(types, i)
+        let d = if tid == 0 { op0(i) } else { if tid == 1 { op1(i) } else { if tid == 2 { op2(i) } else { if tid == 3 { op3(i) } else { if tid == 4 { op4(i) } else { if tid == 5 { op5(i) } else { if tid == 6 { op6(i) } else { op7(i) } } } } } } }
+        ref_check += d
+    }
+    let diff = jit_check - ref_check
 
     free_bytes(types)
     free_bytes(vt)
-    println("mega_pgo_jit hot=(2,6) jit_us={jit_us} checksum={checksum} ms={ms}")
-    0
+    free_bytes(hot_out)
+    println("mega_pgo_jit dispatches=50000000 profiled_hot=({hot0},{hot1}) jit_us={jit_us} checksum={checksum} diff={diff} ms={ms}")
+    if diff != 0 { 1 } else { 0 }
 }

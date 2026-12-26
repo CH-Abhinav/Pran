@@ -1,16 +1,28 @@
-// Safe cache-line-padded SPSC Channel + linear owned thread spawn
-pfun producer(ch: ptr) -> i64 {
-    for i in 0..5000000 {
+// Safe cache-line-padded SPSC Channel + compile-time linear ownership move
+// `owned_ctx` is linearly moved into the producer thread via `pran_thread_spawn_owned`
+// (sema.rs rejects any subsequent parent read/write/free of `owned_ctx`).
+
+pfun producer(ctx: ptr) -> i64 {
+    let ch = mem_load_i64(ctx, 0)
+    let n = mem_load_i64(ctx, 1)
+    for i in 0..n {
         let _r = pran_chan_send(ch, i)
     }
+    free_bytes(ctx)
     0
 }
 
 fun main() {
     let ch = pran_chan_new(65536)
-    let tid = pran_thread_spawn(fn_ptr(producer), ch)
+    let owned_ctx = alloc_bytes(16)
+    mem_store_i64(owned_ctx, 0, ch)
+    mem_store_i64(owned_ctx, 1, 5000000)
+
+    let tid = pran_thread_spawn_owned(fn_ptr(producer), owned_ctx)
+    // `owned_ctx` is now moved — referencing it here is a compile-time error!
+
     var sum: i64 = 0
-    for i in 0..5000000 {
+    for _i in 0..5000000 {
         sum += pran_chan_recv(ch)
     }
     let _j = pran_thread_join(tid)

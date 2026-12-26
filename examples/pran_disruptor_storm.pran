@@ -1,27 +1,46 @@
-// Lock-free 65,536-slot SPSC ring (5M events, under concurrent fun() GC storm)
-pfun run_ring(buf: ptr, n: i64) -> i64 {
+// Real 2-thread lock-free 65,536-slot SPSC ring (5M events, under concurrent fun() GC storm)
+pfun producer(ring: ptr) -> i64 {
     let mask: i64 = 65535
+    let n = mem_load_i64(ring, 16)
     var head: i64 = 0
-    var sum: i64 = 0
     for i in 0..n {
-        let slot = head & mask
+        while (head - atomic_load_acq(ring + 64)) >= 65536 {
+            cpu_pause()
+        }
         let ev = (i * 2654435761) & 1048575
-        mem_store_i64(buf, slot, ev)
-        let got = mem_load_i64(buf, slot)
-        sum += got
+        mem_store_i64(ring, 24 + (head & mask), ev)
         head += 1
+        atomic_store_rel(ring, head)
     }
-    sum
+    0
 }
 
 fun main() {
     std.gc.storm_start(256)
-    let buf = alloc_bytes(65536 * 8)
+    let n: i64 = 5000000
+    let ring = alloc_bytes((24 + 65536) * 8)
+    mem_store_i64(ring, 0, 0)
+    mem_store_i64(ring, 8, 0)
+    mem_store_i64(ring, 16, n)
+
     let t0 = sys.clock.now_ns()
-    let cs = run_ring(buf, 5000000)
+    let tid = pran_thread_spawn(fn_ptr(producer), ring)
+
+    let mask: i64 = 65535
+    var tail: i64 = 0
+    var sum: i64 = 0
+    for _i in 0..n {
+        while atomic_load_acq(ring) <= tail {
+            cpu_pause()
+        }
+        sum += mem_load_i64(ring, 24 + (tail & mask))
+        tail += 1
+        atomic_store_rel(ring + 64, tail)
+    }
+    let _j = pran_thread_join(tid)
     let dt = (sys.clock.now_ns() - t0) / 1000000
     let cycles = std.gc.cycles()
     std.gc.storm_stop()
-    free_bytes(buf)
-    println("pran_disruptor_storm checksum={cs} ms={dt} gc_cycles={cycles}")
+    free_bytes(ring)
+    println("pran_disruptor_spsc_storm checksum={sum} ms={dt} gc_cycles={cycles}")
 }

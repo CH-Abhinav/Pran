@@ -5,6 +5,8 @@ pfun saxpy_kernel(a: f32, in x: ptr, mut y: ptr, n: i32) {
     let bdim = gpu_bdim_x()
     let idx = bid * bdim + tid
     if idx < n {
-        let _r = fma_f32(a, 1.0, 2.0)
+        let xi = mem_load_f32(x, idx)
+        let yi = mem_load_f32(y, idx)
+        mem_store_f32(y, idx, fma_f32(a, xi, yi))
     }
 }
