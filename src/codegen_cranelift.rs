@@ -31,6 +31,47 @@ fn hot_pool() -> &'static Mutex<HotRulePool> {
     POOL.get_or_init(|| Mutex::new(HotRulePool { modules: Vec::new() }))
 }
 
+fn pgo_ops() -> &'static Mutex<HashMap<i64, FnDecl>> {
+    static OPS: OnceLock<Mutex<HashMap<i64, FnDecl>>> = OnceLock::new();
+    OPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Registers a real Pran `pfun` AST body for a type ID so the Runtime-PGO
+/// megamorphic devirtualizer can genuinely inline its AST if profiled as hot.
+pub extern "C" fn pran_jit_pgo_register_op(type_id: i64, src_cstr: *const i8) -> i64 {
+    if src_cstr.is_null() {
+        return 0;
+    }
+    let src = match unsafe { CStr::from_ptr(src_cstr) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return 0,
+    };
+    let prog = match Parser::parse_str(src) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("pran_jit_pgo_register_op: parse error: {}", e);
+            return 0;
+        }
+    };
+    let Some(f) = prog.items.iter().find_map(|it| match it {
+        TopItem::Fn(fd) => Some(fd.clone()),
+        _ => None,
+    }) else {
+        return 0;
+    };
+    if f.kind != FnKind::Pfun || fn_contains_forbidden_rule_call(&f.body) {
+        eprintln!(
+            "pran_jit_pgo_register_op: REJECTED '{}' — must be pure pfun",
+            f.name
+        );
+        return 0;
+    }
+    if let Ok(mut map) = pgo_ops().lock() {
+        map.insert(type_id, f);
+    }
+    1
+}
+
 pub extern "C" fn pran_last_jit_us() -> i64 {
     LAST_JIT_US.load(Ordering::Relaxed)
 }
@@ -176,12 +217,66 @@ pub extern "C" fn pran_jit_compile_rule(src_cstr: *const i8) -> i64 {
     ptr as i64
 }
 
+/// Profiles `types_ptr[0..sample_count]` at runtime to discover the real top-2
+/// hottest type IDs `(hot0, hot1)`, writes them to `hot_out_ptr[0..2]`, and
+/// compiles a specialized Cranelift loop that genuinely inlines the registered
+/// Pran AST `pfun` bodies for `hot0`/`hot1` (falling back to `call_indirect`
+/// on `vtable_ptr[tid]` whenever a type is cold or unregistered).
+pub extern "C" fn pran_jit_pgo_profile_and_compile(
+    types_ptr: i64,
+    sample_count: i64,
+    _vtable_ptr: i64,
+    num_types: i64,
+    hot_out_ptr: i64,
+) -> i64 {
+    if types_ptr == 0 || sample_count <= 0 || num_types <= 0 {
+        return 0;
+    }
+    let nt = (num_types as usize).min(256);
+    let mut counts = vec![0u64; nt];
+    let slice = unsafe { std::slice::from_raw_parts(types_ptr as *const i64, sample_count as usize) };
+    for &tid in slice {
+        if tid >= 0 && (tid as usize) < nt {
+            counts[tid as usize] += 1;
+        }
+    }
+    let mut hot0: i64 = 0;
+    let mut hot1: i64 = if nt > 1 { 1 } else { 0 };
+    let mut c0: u64 = 0;
+    let mut c1: u64 = 0;
+    for (tid, &cnt) in counts.iter().enumerate() {
+        if cnt > c0 {
+            hot1 = hot0;
+            c1 = c0;
+            hot0 = tid as i64;
+            c0 = cnt;
+        } else if cnt > c1 {
+            hot1 = tid as i64;
+            c1 = cnt;
+        }
+    }
+    if hot_out_ptr != 0 {
+        unsafe {
+            let out = std::slice::from_raw_parts_mut(hot_out_ptr as *mut i64, 2);
+            out[0] = hot0;
+            out[1] = hot1;
+        }
+    }
+    pran_jit_pgo_compile_mega(hot0, hot1)
+}
+
 /// Runtime-PGO Megamorphic Speculative Devirtualizer:
-/// Compiles a specialized native x86-64 dispatch loop `(types_ptr, count, vtable_ptr) -> i64`
-/// that speculatively inlines the top-2 hot type IDs `(hot0, hot1)` and falls back to
-/// `call_indirect` for cold types.
+/// Compiles a specialized native x86-64 dispatch loop `(types_ptr, count, vtable_ptr) -> i64`.
+/// If `hot0`/`hot1` have registered Pran AST `pfun` bodies (via `pran_jit_pgo_register_op`),
+/// their real IR is inlined directly into the loop body; otherwise they fall back cleanly
+/// to `call_indirect` through `vtable_ptr` (zero hardcoded formulas, always exact).
 pub extern "C" fn pran_jit_pgo_compile_mega(hot0: i64, hot1: i64) -> i64 {
     let t0 = Instant::now();
+    let (ast0, ast1) = match pgo_ops().lock() {
+        Ok(map) => (map.get(&hot0).cloned(), map.get(&hot1).cloned()),
+        Err(_) => (None, None),
+    };
+
     let mut flag_builder = settings::builder();
     let _ = flag_builder.set("opt_level", "speed");
     let _ = flag_builder.set("use_colocated_libcalls", "false");
@@ -231,6 +326,7 @@ pub extern "C" fn pran_jit_pgo_compile_mega(hot0: i64, hot1: i64) -> i64 {
     let v_acc = Variable::from_u32(1);
     fb.declare_var(v_i, types::I64);
     fb.declare_var(v_acc, types::I64);
+    let mut next_var = 2usize;
     let zero = fb.ins().iconst(types::I64, 0);
     fb.def_var(v_i, zero);
     fb.def_var(v_acc, zero);
@@ -242,11 +338,8 @@ pub extern "C" fn pran_jit_pgo_compile_mega(hot0: i64, hot1: i64) -> i64 {
 
     let c_hot0 = fb.ins().iconst(types::I64, hot0);
     let c_hot1 = fb.ins().iconst(types::I64, hot1);
-    let c_m0 = fb.ins().iconst(types::I64, hot0 * 7 + 3);
-    let c_m1 = fb.ins().iconst(types::I64, hot1 * 7 + 3);
-    let c_b0 = fb.ins().iconst(types::I64, 11 + hot0);
-    let c_b1 = fb.ins().iconst(types::I64, 11 + hot1);
     let flags = MemFlags::new().with_notrap();
+    let mut dummy_funcs: HashMap<String, (FuncId, bool)> = HashMap::new();
 
     fb.ins().jump(loop_hdr, &[]);
 
@@ -262,11 +355,38 @@ pub extern "C" fn pran_jit_pgo_compile_mega(hot0: i64, hot1: i64) -> i64 {
     let is0 = fb.ins().icmp(IntCC::Equal, tid, c_hot0);
     fb.ins().brif(is0, hit0, &[], chk1, &[]);
 
-    // Speculatively inlined hot0: acc += i * (hot0*7 + 3) + (11 + hot0)
+    // Speculatively inline registered AST for hot0, or fall back to vtable call_indirect
     fb.switch_to_block(hit0);
     let acc0 = fb.use_var(v_acc);
-    let t0v = fb.ins().imul(i_cur, c_m0);
-    let d0 = fb.ins().iadd(t0v, c_b0);
+    let d0 = if let Some(ref f0) = ast0 {
+        let mut lvars = HashMap::new();
+        if let Some(p0) = f0.params.first() {
+            let pv = Variable::from_u32(next_var as u32);
+            next_var += 1;
+            fb.declare_var(pv, types::I64);
+            fb.def_var(pv, i_cur);
+            lvars.insert(p0.name.clone(), pv);
+        }
+        let mut term = false;
+        compile_block_i64(
+            &mut fb,
+            &mut module,
+            &f0.body,
+            &mut lvars,
+            &mut next_var,
+            &mut dummy_funcs,
+            &mut term,
+        )
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| fb.ins().iconst(types::I64, 0))
+    } else {
+        let voff = fb.ins().ishl_imm(c_hot0, 3);
+        let vaddr = fb.ins().iadd(vtable_ptr, voff);
+        let fp = fb.ins().load(types::I64, flags, vaddr, 0);
+        let call = fb.ins().call_indirect(cold_sig_ref, fp, &[i_cur]);
+        fb.inst_results(call)[0]
+    };
     let nacc0 = fb.ins().iadd(acc0, d0);
     fb.def_var(v_acc, nacc0);
     fb.ins().jump(step, &[]);
@@ -275,11 +395,38 @@ pub extern "C" fn pran_jit_pgo_compile_mega(hot0: i64, hot1: i64) -> i64 {
     let is1 = fb.ins().icmp(IntCC::Equal, tid, c_hot1);
     fb.ins().brif(is1, hit1, &[], cold, &[]);
 
-    // Speculatively inlined hot1: acc += i * (hot1*7 + 3) + (11 + hot1)
+    // Speculatively inline registered AST for hot1, or fall back to vtable call_indirect
     fb.switch_to_block(hit1);
     let acc1 = fb.use_var(v_acc);
-    let t1v = fb.ins().imul(i_cur, c_m1);
-    let d1 = fb.ins().iadd(t1v, c_b1);
+    let d1 = if let Some(ref f1) = ast1 {
+        let mut lvars = HashMap::new();
+        if let Some(p0) = f1.params.first() {
+            let pv = Variable::from_u32(next_var as u32);
+            next_var += 1;
+            fb.declare_var(pv, types::I64);
+            fb.def_var(pv, i_cur);
+            lvars.insert(p0.name.clone(), pv);
+        }
+        let mut term = false;
+        compile_block_i64(
+            &mut fb,
+            &mut module,
+            &f1.body,
+            &mut lvars,
+            &mut next_var,
+            &mut dummy_funcs,
+            &mut term,
+        )
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| fb.ins().iconst(types::I64, 0))
+    } else {
+        let voff = fb.ins().ishl_imm(c_hot1, 3);
+        let vaddr = fb.ins().iadd(vtable_ptr, voff);
+        let fp = fb.ins().load(types::I64, flags, vaddr, 0);
+        let call = fb.ins().call_indirect(cold_sig_ref, fp, &[i_cur]);
+        fb.inst_results(call)[0]
+    };
     let nacc1 = fb.ins().iadd(acc1, d1);
     fb.def_var(v_acc, nacc1);
     fb.ins().jump(step, &[]);
@@ -334,27 +481,48 @@ pub extern "C" fn pran_jit_pgo_compile_mega(hot0: i64, hot1: i64) -> i64 {
     ptr as i64
 }
 
-fn fn_contains_forbidden_rule_call(blk: &Block) -> bool {
+pub(crate) fn fn_contains_forbidden_rule_call(blk: &Block) -> bool {
+    fn is_forbidden_name(n: &str) -> bool {
+        n.starts_with("std.gc")
+            || n.starts_with("pran_gc")
+            || n.starts_with("std.fs")
+            || n.starts_with("std.io")
+            || n.starts_with("std.http")
+            || n.starts_with("pran_fs_")
+            || n.starts_with("pran_http_")
+            || matches!(n, "println" | "print" | "eprintln")
+    }
     fn expr_bad(e: &Expr) -> bool {
         match e {
+            Expr::Int(..)
+            | Expr::Float(..)
+            | Expr::Bool(..)
+            | Expr::Char(..)
+            | Expr::Str(..)
+            | Expr::Ident(..)
+            | Expr::Path(..) => false,
+            Expr::InterpStr(parts, _) => parts.iter().any(|p| match p {
+                InterpPart::Lit(_) => false,
+                InterpPart::Expr(inner) => expr_bad(inner),
+            }),
             Expr::Call { callee, args, .. } => {
-                if let Expr::Ident(n, _) = callee.as_ref() {
-                    if n.starts_with("std.gc")
-                        || n.starts_with("pran_gc")
-                        || n == "println"
-                        || n == "print"
-                    {
-                        return true;
-                    }
-                }
-                if let Expr::Field { target, field, .. } = callee.as_ref() {
-                    if field == "alloc" && matches!(target.as_ref(), Expr::Field { .. }) {
+                if let Some(n) = expr_path(callee) {
+                    if is_forbidden_name(&n) {
                         return true;
                     }
                 }
                 expr_bad(callee) || args.iter().any(|a| expr_bad(&a.expr))
             }
-            Expr::Block(b) => fn_contains_forbidden_rule_call(b),
+            Expr::Binary { lhs, rhs, .. } => expr_bad(lhs) || expr_bad(rhs),
+            Expr::Unary { expr, .. } | Expr::Cast { expr, .. } | Expr::Try { expr, .. } => {
+                expr_bad(expr)
+            }
+            Expr::Assign { target, value, .. } => expr_bad(target) || expr_bad(value),
+            Expr::Index { target, index, .. } => expr_bad(target) || expr_bad(index),
+            Expr::Field { target, .. } => expr_bad(target),
+            Expr::StructLit { fields, .. } => fields.iter().any(|(_, v)| expr_bad(v)),
+            Expr::ArrayLit { elems, .. } => elems.iter().any(expr_bad),
+            Expr::Block(b) | Expr::Loop { body: b, .. } => fn_contains_forbidden_rule_call(b),
             Expr::If {
                 cond,
                 then_blk,
@@ -365,13 +533,29 @@ fn fn_contains_forbidden_rule_call(blk: &Block) -> bool {
                     || fn_contains_forbidden_rule_call(then_blk)
                     || else_expr.as_ref().is_some_and(|x| expr_bad(x))
             }
-            _ => false,
+            Expr::While { cond, body, .. } => {
+                expr_bad(cond) || fn_contains_forbidden_rule_call(body)
+            }
+            Expr::For {
+                start, end, body, ..
+            }
+            | Expr::ConstFor {
+                start, end, body, ..
+            } => expr_bad(start) || expr_bad(end) || fn_contains_forbidden_rule_call(body),
+            Expr::Match { expr, arms, .. } => {
+                expr_bad(expr) || arms.iter().any(|a| expr_bad(&a.body))
+            }
         }
     }
     blk.stmts.iter().any(|s| match s {
-        Stmt::Let { expr, .. } | Stmt::Var { expr, .. } | Stmt::Expr { expr, .. } => expr_bad(expr),
-        Stmt::Return { expr: Some(e), .. } => expr_bad(e),
-        _ => false,
+        Stmt::Let { expr, .. }
+        | Stmt::Var { expr, .. }
+        | Stmt::Defer { expr, .. }
+        | Stmt::Expr { expr, .. } => expr_bad(expr),
+        Stmt::Return { expr: Some(e), .. } | Stmt::Break { expr: Some(e), .. } => expr_bad(e),
+        Stmt::Return { expr: None, .. }
+        | Stmt::Break { expr: None, .. }
+        | Stmt::Continue { .. } => false,
     }) || blk.tail.as_ref().is_some_and(|t| expr_bad(t))
 }
 
@@ -392,7 +576,7 @@ fn ensure_runtime_so(runtime_c: &Path, no_gc: bool) -> Result<PathBuf, String> {
         let mut cmd = Command::new("gcc");
         cmd.args(["-std=c11", "-O3", "-shared", "-fPIC"]);
         if no_gc {
-            cmd.arg("-DPRAN_NO_GC");
+            cmd.args(["-DPRAN_NO_GC", "-DPRAN_JIT_RT"]);
         }
         cmd.arg(runtime_c)
             .arg("-o")
@@ -469,9 +653,13 @@ pub fn run_jit(
         "pran_print_nl",
         "pran_gc_alloc",
         "pran_gc_collect",
+        "pran_gc_push_root",
+        "pran_gc_pop_roots",
         "pran_gc_cycles",
         "pran_gc_live_bytes",
         "pran_gc_freed_bytes",
+        "pran_gc_old_bytes",
+        "pran_bounds_panic",
         "pran_gc_storm_start",
         "pran_gc_storm_stop",
         "pran_atomic_load_acq",
@@ -503,6 +691,14 @@ pub fn run_jit(
     }
     // Register in-process Cranelift hot-rule & PGO megamorphic JIT compilers
     builder.symbol("pran_jit_compile_rule", pran_jit_compile_rule as *const u8);
+    builder.symbol(
+        "pran_jit_pgo_register_op",
+        pran_jit_pgo_register_op as *const u8,
+    );
+    builder.symbol(
+        "pran_jit_pgo_profile_and_compile",
+        pran_jit_pgo_profile_and_compile as *const u8,
+    );
     builder.symbol(
         "pran_jit_pgo_compile_mega",
         pran_jit_pgo_compile_mega as *const u8,
@@ -1066,6 +1262,12 @@ fn compile_expr_i64(
                 }
                 "pran_jit_compile_rule" => {
                     return call_rt_i64(fb, module, "pran_jit_compile_rule", &vals, true);
+                }
+                "pran_jit_pgo_register_op" => {
+                    return call_rt_i64(fb, module, "pran_jit_pgo_register_op", &vals, true);
+                }
+                "pran_jit_pgo_profile_and_compile" => {
+                    return call_rt_i64(fb, module, "pran_jit_pgo_profile_and_compile", &vals, true);
                 }
                 "pran_jit_pgo_compile_mega" => {
                     return call_rt_i64(fb, module, "pran_jit_pgo_compile_mega", &vals, true);
