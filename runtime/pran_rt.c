@@ -420,6 +420,12 @@ void pran_panic_err(const char *msg) {
     exit(1);
 }
 
+void pran_bounds_panic(int64_t idx, int64_t len) {
+    fprintf(stderr, "pran bounds check panic: index %lld out of bounds for length %lld\n",
+            (long long)idx, (long long)len);
+    exit(4);
+}
+
 void pran_print_str(const char *s) {
     if (s) fputs(s, stdout);
 }
@@ -680,6 +686,13 @@ int64_t pran_gc_freed_bytes(void) {
     return v;
 }
 
+int64_t pran_gc_old_bytes(void) {
+    pthread_mutex_lock(&g_gc_mu);
+    int64_t v = (int64_t)g_gc_old_bytes;
+    pthread_mutex_unlock(&g_gc_mu);
+    return v;
+}
+
 static void *gc_storm_worker(void *arg) {
     (void)arg;
     size_t sz = g_gc_storm_alloc_sz > 0 ? (size_t)g_gc_storm_alloc_sz : 256;
@@ -719,6 +732,7 @@ void pran_gc_pop_roots(size_t n) { (void)n; }
 int64_t pran_gc_cycles(void) { return 0; }
 int64_t pran_gc_live_bytes(void) { return 0; }
 int64_t pran_gc_freed_bytes(void) { return 0; }
+int64_t pran_gc_old_bytes(void) { return 0; }
 void pran_gc_storm_start(int alloc_size) { (void)alloc_size; }
 void pran_gc_storm_stop(void) {}
 #endif
