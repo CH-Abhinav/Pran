@@ -1,0 +1,13 @@
+/target/
+*.o
+*.so
+*.bc
+*.ll
+*.ptx
+*.s
+*.wasm
+*.h.gen
+*.jar
+*.class
+/tmp/
+.DS_Store
