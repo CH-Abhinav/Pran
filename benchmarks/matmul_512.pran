@@ -1,0 +1,36 @@
+@fastmath
+pfun matmul_ikj(in a: Slice[f32], in b: Slice[f32], mut c: Slice[f32], n: i64) -> f64 {
+    for i in 0..n {
+        let ioff = i * n
+        for k in 0..n {
+            let aik = a[ioff + k]
+            let koff = k * n
+            for j in 0..n {
+                c[ioff + j] = c[ioff + j] + aik * b[koff + j]
+            }
+        }
+    }
+    var sum: f64 = 0.0
+    for idx in 0..(n * n) {
+        sum = sum + (c[idx] as f64)
+    }
+    sum
+}
+
+pfun(io) main() -> i32 {
+    let n = 512
+    let total = n * n
+    var a = Slab[f32](total)
+    var b = Slab[f32](total)
+    var c = Slab[f32](total)
+    for i in 0..total {
+        a[i] = ((i % 13) as f32) * 0.1f32
+        b[i] = ((i % 17) as f32) * 0.05f32
+        c[i] = 0.0f32
+    }
+    let t0 = sys.clock.now_ns()
+    let cs = matmul_ikj(a, b, mut c, n)
+    let ms = (sys.clock.now_ns() - t0) / 1000000
+    println("bench_matmul_512 checksum={cs} ms={ms}")
+    0
+}

@@ -1,0 +1,11 @@
+// Negative test: Rule 4 disjoint mut aliasing in pfun
+pfun add_inplace(mut a: Slice[f32], in b: Slice[f32]) {
+    for i in 0..a.len {
+        a[i] = a[i] + b[i]
+    }
+}
+
+fun main() {
+    var xs = Slab[f32](64)
+    add_inplace(mut xs, xs)
+}

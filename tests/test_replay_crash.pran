@@ -1,0 +1,10 @@
+// Runtime crash snapshot test: writes /tmp/pran_checked_step.replay (PRAN_REPLAY_V1) and exits 2
+@replay
+pfun checked_step(x: i64) -> i64 {
+    core.debug.assert(x > 0, 1001, x)
+    x * 2
+}
+
+fun main() {
+    let _v = checked_step(-7)
+}

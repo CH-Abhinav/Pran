@@ -1,0 +1,10 @@
+// Negative test: external mutation of pub(read) field
+struct Account {
+    pub(read) balance: i64,
+    pub tag: i64,
+}
+
+fun main() {
+    var a = Account { balance: 100, tag: 1 }
+    a.balance = 999
+}

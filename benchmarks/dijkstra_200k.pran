@@ -1,0 +1,46 @@
+// 200k-vertex sparse graph shortest-path relaxation benchmark (Pran zero-GC)
+pfun relax_graph(mut dist: Slice[i64], n: i64) -> i64 {
+    for i in 0..n {
+        dist[i] = 1000000000
+    }
+    dist[0] = 0
+    for u in 0..n {
+        let du = dist[u]
+        let v1 = u + 1
+        if v1 < n {
+            let w1 = (u & 7) + 1
+            if du + w1 < dist[v1] {
+                dist[v1] = du + w1
+            }
+        }
+        let v2 = u + 3
+        if v2 < n {
+            let w2 = (u & 15) + 2
+            if du + w2 < dist[v2] {
+                dist[v2] = du + w2
+            }
+        }
+        let v3 = u + 7
+        if v3 < n {
+            let w3 = (u & 31) + 3
+            if du + w3 < dist[v3] {
+                dist[v3] = du + w3
+            }
+        }
+    }
+    var sum: i64 = 0
+    for i in 0..n {
+        sum += dist[i] & 255
+    }
+    sum
+}
+
+pfun(io) main() -> i32 {
+    let n = 200000
+    var dist = Slab[i64](n)
+    let t0 = sys.clock.now_ns()
+    let cs = relax_graph(mut dist, n)
+    let ms = (sys.clock.now_ns() - t0) / 1000000
+    println("bench_dijkstra_200k checksum={cs} ms={ms}")
+    0
+}

@@ -1,0 +1,9 @@
+// Negative test: '?' operator in incompatible return type
+fun maybe_val(x: i64) -> i64? {
+    Some(x)
+}
+
+fun main() -> i64 {
+    let v = maybe_val(5)?
+    v
+}

@@ -1,0 +1,14 @@
+// Negative test: enum match binding arity mismatch
+enum Msg {
+    Ping,
+    Data(i64, i64),
+}
+
+fun handle(m: Msg) -> i64 {
+    match m {
+        Msg::Ping => 1,
+        Msg::Data(x) => x,
+    }
+}
+
+fun main() {}

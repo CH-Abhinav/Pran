@@ -1,0 +1,9 @@
+// Negative test: Bucket reference escaping pfun scope
+pfun leak_bucket(n: i64) -> Bucket[f32] {
+    var b = Bucket[f32](n)
+    return b
+}
+
+fun main() {
+    let _x = leak_bucket(64)
+}

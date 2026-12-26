@@ -1,0 +1,8 @@
+// Negative test: illegal Bucket allocation and I/O inside @gpu kernel
+@gpu
+pfun bad_kernel(n: i64) {
+    var tmp = Bucket[f32](n)
+    println("illegal")
+}
+
+fun main() {}

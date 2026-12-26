@@ -1,0 +1,12 @@
+// Negative test: cross-thread ownership violation after pran_thread_spawn_owned
+pfun worker(arg: ptr) -> i64 {
+    pran_chan_send(arg, 42)
+    0
+}
+
+fun main() {
+    let ch = pran_chan_new(64)
+    let _t = pran_thread_spawn_owned(fn_ptr(worker), ch)
+    // Illegal: ch was moved to the spawned thread
+    pran_chan_send(ch, 99)
+}

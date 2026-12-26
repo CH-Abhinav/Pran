@@ -1,0 +1,35 @@
+soa struct Particle {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
+@fastmath
+pfun sim_pass(mut px: Slice[f32], in vx: Slice[f32], dt: f32) -> f64 {
+    var acc: f64 = 0.0
+    for i in 0..px.len {
+        let nx = px[i] + vx[i] * dt
+        px[i] = nx
+        acc = acc + (nx as f64)
+    }
+    acc
+}
+
+pfun(io) main() -> i32 {
+    let n = 1000000
+    var world = Slab[Particle](n)
+    for i in 0..n {
+        world.x[i] = ((i % 100) as f32) * 0.01f32
+        world.vx[i] = ((i % 17) as f32) * 0.25f32 + 0.5f32
+    }
+    let dt: f32 = 0.016f32
+    let t0 = sys.clock.now_ns()
+    var cs: f64 = 0.0
+    for _p in 0..50 {
+        cs = sim_pass(mut world.x, world.vx, dt)
+    }
+    let ms = (sys.clock.now_ns() - t0) / 1000000
+    println("bench_world_sim checksum={cs} ms={ms}")
+    0
+}

@@ -1,0 +1,10 @@
+// Negative test: unproved index inside @checkfree pfun
+@checkfree
+pfun bad_read(in xs: Slice[f32], idx: i64) -> f32 {
+    xs[idx]
+}
+
+fun main() {
+    let xs = Slab[f32](16)
+    let _v = bad_read(xs, 3)
+}
