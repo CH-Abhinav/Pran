@@ -1,0 +1,19 @@
+// Safe cache-line-padded SPSC Channel + linear owned thread spawn
+pfun producer(ch: ptr) -> i64 {
+    for i in 0..5000000 {
+        let _r = pran_chan_send(ch, i)
+    }
+    0
+}
+
+fun main() {
+    let ch = pran_chan_new(65536)
+    let tid = pran_thread_spawn(fn_ptr(producer), ch)
+    var sum: i64 = 0
+    for i in 0..5000000 {
+        sum += pran_chan_recv(ch)
+    }
+    let _j = pran_thread_join(tid)
+    pran_chan_destroy(ch)
+    println("safe_channel checksum={sum}")
+}

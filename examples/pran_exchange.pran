@@ -1,0 +1,108 @@
+// Flagship Demo (--bundle=jit):
+// 3,000,000 limit orders across 4,096-tick order book, live HTTP/1.1 /metrics on :18088,
+// concurrent GC storm, 3 live Cranelift hot-compiled pfun risk rules (risk_v1/v2/v3),
+// plus live rejection of illegal_gc_rule (fun).
+
+pfun match_order(book: i64, price: i64, qty: i64, side: i64, rule_fp: i64, metrics: i64) -> i64 {
+    let fee_bps = call_fn3(rule_fp, price, qty, side)
+    if fee_bps < 0 {
+        let rej = mem_load_i64(metrics, 1) + 1
+        mem_store_i64(metrics, 1, rej)
+        return 0
+    }
+    let idx = price & 4095
+    let resting = mem_load_i64(book, idx)
+    if side == 0 {
+        if resting > 0 {
+            let take = if resting < qty { resting } else { qty }
+            mem_store_i64(book, idx, resting - take)
+            let fills = mem_load_i64(metrics, 0) + 1
+            let vol = mem_load_i64(metrics, 2) + take
+            let fees = mem_load_i64(metrics, 3) + fee_bps
+            mem_store_i64(metrics, 0, fills)
+            mem_store_i64(metrics, 2, vol)
+            mem_store_i64(metrics, 3, fees)
+            return take
+        } else {
+            mem_store_i64(book, idx, resting - qty)
+        }
+    } else {
+        if resting < 0 {
+            let avail = 0 - resting
+            let take = if avail < qty { avail } else { qty }
+            mem_store_i64(book, idx, resting + take)
+            let fills = mem_load_i64(metrics, 0) + 1
+            let vol = mem_load_i64(metrics, 2) + take
+            let fees = mem_load_i64(metrics, 3) + fee_bps
+            mem_store_i64(metrics, 0, fills)
+            mem_store_i64(metrics, 2, vol)
+            mem_store_i64(metrics, 3, fees)
+            return take
+        } else {
+            mem_store_i64(book, idx, resting + qty)
+        }
+    }
+    0
+}
+
+fun main() -> i64 {
+    let book = alloc_bytes(4096 * 8)
+    let metrics = alloc_bytes(8 * 8)
+    let _srv = pran_http_start(18088, metrics)
+    std.gc.storm_start(256)
+
+    let r1_src = r"pfun risk_v1(price: i64, qty: i64, side: i64) -> i64 { if qty > 8 { return -1 } else { (price & 7) + qty } }"
+    let r2_src = r"pfun risk_v2(price: i64, qty: i64, side: i64) -> i64 { if qty > 7 { return -1 } else { (price & 15) + qty } }"
+    let r3_src = r"pfun risk_v3(price: i64, qty: i64, side: i64) -> i64 { if qty > 6 { return -1 } else { (price & 31) + side } }"
+    let bad_src = r"fun illegal_gc_rule(price: i64, qty: i64, side: i64) -> i64 { 0 }"
+
+    let r1 = pran_jit_compile_rule(r1_src)
+    let r1_us = pran_last_jit_us()
+    let r1_bytes = pran_last_jit_bytes()
+    println("hot-compiled risk_v1 fp={r1} time_us={r1_us} bytes={r1_bytes}")
+
+    let bad = pran_jit_compile_rule(bad_src)
+    println("illegal_gc_rule rejected fp={bad}")
+
+    var cur_rule = r1
+    var rules_loaded = 1
+    mem_store_i64(metrics, 4, rules_loaded)
+
+    var rng = 123456789
+    let total = 3000000
+    for i in 0..total {
+        if i == 1000000 {
+            let r2 = pran_jit_compile_rule(r2_src)
+            cur_rule = r2
+            rules_loaded = 2
+            mem_store_i64(metrics, 4, rules_loaded)
+            println("hot-swapped risk_v2 fp={r2}")
+        }
+        if i == 2000000 {
+            let r3 = pran_jit_compile_rule(r3_src)
+            cur_rule = r3
+            rules_loaded = 3
+            mem_store_i64(metrics, 4, rules_loaded)
+            println("hot-swapped risk_v3 fp={r3}")
+        }
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        let price = rng & 4095
+        let qty = ((rng >> 12) & 15) + 1
+        let side = (rng >> 16) & 1
+        let _f = match_order(book, price, qty, side, cur_rule, metrics)
+    }
+
+    let fills = mem_load_i64(metrics, 0)
+    let rejected = mem_load_i64(metrics, 1)
+    let matched_vol = mem_load_i64(metrics, 2)
+    let total_fees = mem_load_i64(metrics, 3)
+    let cycles = std.gc.cycles()
+
+    std.gc.storm_stop()
+    pran_http_stop()
+    free_bytes(book)
+    free_bytes(metrics)
+
+    println("pran_exchange fills={fills} rejected={rejected} matched_vol={matched_vol} total_fees={total_fees} gc_cycles={cycles}")
+    0
+}

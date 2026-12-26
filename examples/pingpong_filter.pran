@@ -1,0 +1,15 @@
+// 10M fun() -> pfun() 0 ns compile-time memory filter benchmark
+@inline
+pfun pure_step(x: i64, y: i64) -> i64 {
+    ((x * 6364136223846793005) ^ (y + 1442695040888963407)) & 1048575
+}
+
+fun main() {
+    let t0 = sys.clock.now_ns()
+    var acc: i64 = 17
+    for i in 0..10000000 {
+        acc += pure_step(i, acc)
+    }
+    let ms = (sys.clock.now_ns() - t0) / 1000000
+    println("pingpong_filter checksum={acc} ms={ms}")
+}

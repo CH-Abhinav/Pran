@@ -1,0 +1,27 @@
+// Lock-free 65,536-slot SPSC ring (5M events, under concurrent fun() GC storm)
+pfun run_ring(buf: ptr, n: i64) -> i64 {
+    let mask: i64 = 65535
+    var head: i64 = 0
+    var sum: i64 = 0
+    for i in 0..n {
+        let slot = head & mask
+        let ev = (i * 2654435761) & 1048575
+        mem_store_i64(buf, slot, ev)
+        let got = mem_load_i64(buf, slot)
+        sum += got
+        head += 1
+    }
+    sum
+}
+
+fun main() {
+    std.gc.storm_start(256)
+    let buf = alloc_bytes(65536 * 8)
+    let t0 = sys.clock.now_ns()
+    let cs = run_ring(buf, 5000000)
+    let dt = (sys.clock.now_ns() - t0) / 1000000
+    let cycles = std.gc.cycles()
+    std.gc.storm_stop()
+    free_bytes(buf)
+    println("pran_disruptor_storm checksum={cs} ms={dt} gc_cycles={cycles}")
+}

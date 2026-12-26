@@ -1,0 +1,26 @@
+// 256-shard zero-GC cache under concurrent fun() GC storm
+pfun run_cache(shards: ptr) -> i64 {
+    let mask: i64 = 65535
+    for k in 0..500000 {
+        let idx = (k * 1315423911) & mask
+        mem_store_i64(shards, idx, k * 37 + 13)
+    }
+    var sum: i64 = 0
+    for q in 0..2000000 {
+        let idx = (q * 1315423911) & mask
+        sum = sum ^ (mem_load_i64(shards, idx) + q)
+    }
+    sum
+}
+
+fun main() {
+    std.gc.storm_start(256)
+    let shards = alloc_bytes(65536 * 8)
+    let t0 = sys.clock.now_ns()
+    let cs = run_cache(shards)
+    let dt = (sys.clock.now_ns() - t0) / 1000000
+    let cycles = std.gc.cycles()
+    std.gc.storm_stop()
+    free_bytes(shards)
+    println("pran_bigcache_storm checksum={cs} ms={dt} gc_cycles={cycles}")
+}

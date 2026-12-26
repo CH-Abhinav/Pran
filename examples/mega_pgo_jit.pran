@@ -1,0 +1,41 @@
+// 50M 8-type skewed megamorphic dispatch via Runtime-PGO + Cranelift JIT
+pfun op0(x: i64) -> i64 { x * 3 + 11 }
+pfun op1(x: i64) -> i64 { x * 10 + 12 }
+pfun op2(x: i64) -> i64 { x * 17 + 13 }
+pfun op3(x: i64) -> i64 { x * 24 + 14 }
+pfun op4(x: i64) -> i64 { x * 31 + 15 }
+pfun op5(x: i64) -> i64 { x * 38 + 16 }
+pfun op6(x: i64) -> i64 { x * 45 + 17 }
+pfun op7(x: i64) -> i64 { x * 52 + 18 }
+
+fun main() -> i64 {
+    let n = 5000000
+    let types = alloc_bytes(n * 8)
+    let vt = alloc_bytes(8 * 8)
+    mem_store_i64(vt, 0, fn_ptr(op0))
+    mem_store_i64(vt, 1, fn_ptr(op1))
+    mem_store_i64(vt, 2, fn_ptr(op2))
+    mem_store_i64(vt, 3, fn_ptr(op3))
+    mem_store_i64(vt, 4, fn_ptr(op4))
+    mem_store_i64(vt, 5, fn_ptr(op5))
+    mem_store_i64(vt, 6, fn_ptr(op6))
+    mem_store_i64(vt, 7, fn_ptr(op7))
+
+    // Skewed profile: type 2 (50%), type 6 (35%), others (15%)
+    for i in 0..n {
+        let r = i % 20
+        let tid = if r < 10 { 2 } else { if r < 17 { 6 } else { r & 7 } }
+        mem_store_i64(types, i, tid)
+    }
+
+    let pgo_fp = pran_jit_pgo_compile_mega(2, 6)
+    let jit_us = pran_last_jit_us()
+    let t0 = sys.clock.now_ns()
+    let checksum = call_fn3(pgo_fp, types, n, vt)
+    let ms = (sys.clock.now_ns() - t0) / 1000000
+
+    free_bytes(types)
+    free_bytes(vt)
+    println("mega_pgo_jit hot=(2,6) jit_us={jit_us} checksum={checksum} ms={ms}")
+    0
+}

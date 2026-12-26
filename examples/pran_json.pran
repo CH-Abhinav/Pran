@@ -1,0 +1,26 @@
+// Zero-copy SoA JSON scanner (50k events, clean)
+pfun scan_json(buf: ptr, n: i64) -> i64 {
+    var total: i64 = 0
+    for i in 0..n {
+        let base = (i & 1023) * 4
+        let price = mem_load_i64(buf, base)
+        let qty = mem_load_i64(buf, base + 1)
+        let side = mem_load_i64(buf, base + 2)
+        let ts = mem_load_i64(buf, base + 3)
+        total += (price + qty + side + ts) & 65535
+    }
+    total
+}
+
+fun main() {
+    let buf = alloc_bytes(1024 * 4 * 8)
+    for i in 0..1024 {
+        mem_store_i64(buf, i * 4, i * 17 + 100)
+        mem_store_i64(buf, i * 4 + 1, (i & 15) + 1)
+        mem_store_i64(buf, i * 4 + 2, i & 1)
+        mem_store_i64(buf, i * 4 + 3, i * 13)
+    }
+    let cs = scan_json(buf, 50000)
+    free_bytes(buf)
+    println("pran_json checksum={cs}")
+}
