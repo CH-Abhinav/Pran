@@ -100,5 +100,33 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+echo "=== 6. Runtime Bounds-Check Panic Test ==="
+cat > /tmp/pran_oob_test.pran << 'EOF'
+fun main() {
+    var xs = Slab[i64](8)
+    let _v = xs[12]
+}
+EOF
+set +e
+"$PRANC" run /tmp/pran_oob_test.pran
+OOB_RC=$?
+set -e
+if [ "$OOB_RC" -eq 4 ]; then
+  echo "PASS: OOB index trapped deterministically with exit 4"
+  PASS=$((PASS + 1))
+else
+  echo "FAIL: OOB index rc=$OOB_RC (expected 4)"
+  FAIL=$((FAIL + 1))
+fi
+
+echo "=== 7. Rust Compiler Unit Tests (cargo test) ==="
+CARGO_BIN="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+if "$CARGO_BIN" test --release; then
+  PASS=$((PASS + 1))
+else
+  echo "FAIL: cargo test"
+  FAIL=$((FAIL + 1))
+fi
+
 echo "=== SUMMARY: PASS=$PASS FAIL=$FAIL ==="
 [ "$FAIL" -eq 0 ]

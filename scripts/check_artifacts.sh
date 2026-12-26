@@ -22,7 +22,9 @@ else
 fi
 
 echo "=== NVPTX64 PTX (/tmp/gpu_saxpy.ptx) ==="
-grep -E "entry|fma" /tmp/gpu_saxpy.ptx | head -n 8 || true
+grep -E "entry|fma" /tmp/gpu_saxpy.ptx | head -n 10
+grep -q "fma" /tmp/gpu_saxpy.ptx
 
 echo "=== AMDGPU GCN (/tmp/gpu_saxpy.s) ==="
-grep -E "amdhsa_kernel|v_fmac|v_fma" /tmp/gpu_saxpy.s | head -n 8 || true
+grep -E "amdhsa_kernel|v_fmac|v_fma" /tmp/gpu_saxpy.s | head -n 10
+grep -qE "v_fmac|v_fma" /tmp/gpu_saxpy.s

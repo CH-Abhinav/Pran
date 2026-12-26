@@ -417,3 +417,194 @@ fn real_main() -> Result<(), String> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::TopItem;
+
+    fn sema_check(src: &str, no_gc: bool) -> Result<(), String> {
+        let ast = parser::Parser::parse_str(src)?;
+        let mono = mono::monomorphize(ast)?;
+        sema::check_program(
+            &mono,
+            &sema::SemaOptions {
+                no_gc,
+                target_gpu: false,
+                source_dir: ".".to_string(),
+            },
+        )
+        .map(|_| ())
+    }
+
+    fn emit_ir(src: &str, target: TargetKind, dev: bool) -> String {
+        let ast = parser::Parser::parse_str(src).unwrap();
+        let mono = mono::monomorphize(ast).unwrap();
+        let cg = LlvmCodegen::new(CodegenOpts {
+            target,
+            no_gc: false,
+            dev,
+            fast_math: false,
+            is_lib: false,
+        });
+        cg.emit_program(&mono, &[]).unwrap().0
+    }
+
+    #[test]
+    fn test_lexer_raw_and_interp_strings() {
+        let mut lex = lexer::Lexer::new(r#"let a = r"pfun f() { 1 }"; let b = "x={val}""#);
+        let toks = lex.tokenize().unwrap();
+        assert!(toks.iter().any(|t| matches!(t.kind, lexer::TokenKind::Str(ref s) if s == "pfun f() { 1 }")));
+        assert!(toks.iter().any(|t| matches!(t.kind, lexer::TokenKind::InterpStr(_))));
+    }
+
+    #[test]
+    fn test_mono_const_for_unrolls() {
+        let src = "fun main() { var acc: i64 = 0\n const for i in 0..4 { acc += i } }";
+        let mono = mono::monomorphize(parser::Parser::parse_str(src).unwrap()).unwrap();
+        let TopItem::Fn(f) = &mono.items[0] else {
+            panic!("expected fn");
+        };
+        assert_eq!(f.body.stmts.len(), 1);
+        match f.body.tail.as_deref() {
+            Some(ast::Expr::Block(b)) => assert_eq!(b.stmts.len(), 4),
+            other => panic!("expected unrolled Block tail, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_sema_rejects_alias_escape_gpu_uaf() {
+        let alias = "pfun f(mut a: Slice[i64], in b: Slice[i64]) {} fun main() { var x = Slab[i64](8); f(mut x, x) }";
+        assert!(sema_check(alias, false).unwrap_err().contains("aliasing"));
+
+        let escape = "pfun f(n: i64) -> Bucket[i64] { var b = Bucket[i64](n); return b }";
+        assert!(sema_check(escape, false).unwrap_err().contains("bucket escape"));
+
+        let gpu = "@gpu pfun k(n: i64) { var b = Bucket[i64](n) }";
+        assert!(sema_check(gpu, false).unwrap_err().contains("@gpu"));
+
+        let uaf = "pfun w(p: ptr) -> i64 { 0 } fun main() { let h = pran_chan_new(8); let _t = pran_thread_spawn_owned(fn_ptr(w), h); let _r = pran_chan_recv(h) }";
+        assert!(sema_check(uaf, false).unwrap_err().contains("cross-thread ownership violation"));
+    }
+
+    #[test]
+    fn test_sema_checkfree_len_equiv() {
+        let bad = "@checkfree pfun f(mut a: Slice[i64], in b: Slice[i64]) { for i in 0..a.len { a[i] = b[i] } }";
+        assert!(sema_check(bad, false).unwrap_err().contains("checkfree"));
+
+        let good = "@checkfree pfun f(mut a: Slice[i64], in b: Slice[i64]) { if a.len == b.len { for i in 0..a.len { a[i] = b[i] } } }";
+        assert!(sema_check(good, false).is_ok());
+    }
+
+    #[test]
+    fn test_deep_jit_promise_gate() {
+        let bad_cases = [
+            "pfun r(x: i64) -> i64 { while x > 0 { let _p = std.gc.alloc(8) } 0 }",
+            "pfun r(x: i64) -> i64 { for i in 0..x { println(i) } 0 }",
+            "pfun r(x: i64) -> i64 { let _y = 1 + std.gc.cycles() }",
+            "pfun r(x: i64) -> i64 { match x { 0 => std.gc.cycles(), _ => 0 } }",
+        ];
+        for src in bad_cases {
+            let p = parser::Parser::parse_str(src).unwrap();
+            let TopItem::Fn(f) = &p.items[0] else { panic!() };
+            assert!(
+                codegen_cranelift::fn_contains_forbidden_rule_call(&f.body),
+                "gate failed to catch: {}",
+                src
+            );
+        }
+        let good = parser::Parser::parse_str("pfun r(x: i64) -> i64 { for i in 0..x { let _v = i * 3 + 1 } x }").unwrap();
+        let TopItem::Fn(fg) = &good.items[0] else { panic!() };
+        assert!(!codegen_cranelift::fn_contains_forbidden_rule_call(&fg.body));
+    }
+
+    #[test]
+    fn test_llvm_emits_gc_roots_bounds_noalias_and_amdgpu_dispatch() {
+        let gc_ir = emit_ir(
+            "fun main() { let p = std.gc.alloc(64); std.gc.collect() }",
+            TargetKind::Native,
+            false,
+        );
+        assert!(gc_ir.contains("call void @pran_gc_push_root("));
+        assert!(gc_ir.contains("call void @pran_gc_pop_roots(i64 1)"));
+        assert!(!gc_ir.contains("pran_pfun_detach"));
+
+        let checked_ir = emit_ir(
+            "pfun f(in a: Slice[i64], i: i64) -> i64 { a[i] }",
+            TargetKind::Native,
+            false,
+        );
+        assert!(checked_ir.contains("call void @pran_bounds_panic("));
+
+        let checkfree_ir = emit_ir(
+            "@checkfree pfun f(in a: Slice[i64]) -> i64 { var s: i64 = 0\n for i in 0..a.len { s += a[i] } s }",
+            TargetKind::Native,
+            false,
+        );
+        assert!(!checkfree_ir.contains("call void @pran_bounds_panic("));
+
+        let alias_dev_ir = emit_ir(
+            r#"extern "C" { guarantee(no_gc, no_io, no_alias) fun ext(mut a: Slice[f32], in b: Slice[f32]) }
+               fun main() { var x = Slab[f32](8); var y = Slab[f32](8); ext(mut x, y) }"#,
+            TargetKind::Native,
+            true,
+        );
+        assert!(alias_dev_ir.contains("call void @pran_dev_check_no_alias("));
+
+        let amd_ir = emit_ir(
+            "@gpu pfun k() { let _b = gpu_bdim_x() }",
+            TargetKind::Amdgpu,
+            false,
+        );
+        assert!(amd_ir.contains("@llvm.amdgcn.dispatch.ptr()"));
+    }
+
+    #[test]
+    fn test_real_pgo_jit_no_hardcoded_formula() {
+        use std::ffi::CString;
+        extern "C" fn custom_fn0(x: i64) -> i64 { x * x + 1 }
+        extern "C" fn custom_fn1(x: i64) -> i64 { x * 5 - 3 }
+        extern "C" fn custom_fn2(x: i64) -> i64 { x + 100 }
+
+        let s0 = CString::new("pfun c0(x: i64) -> i64 { x * x + 1 }").unwrap();
+        let s1 = CString::new("pfun c1(x: i64) -> i64 { x * 5 - 3 }").unwrap();
+        assert_eq!(codegen_cranelift::pran_jit_pgo_register_op(0, s0.as_ptr()), 1);
+        assert_eq!(codegen_cranelift::pran_jit_pgo_register_op(1, s1.as_ptr()), 1);
+
+        let types: Vec<i64> = (0..1000i64)
+            .map(|i| match i % 10 {
+                0..=5 => 0,
+                6..=8 => 1,
+                _ => 2,
+            })
+            .collect();
+        let vt: [i64; 3] = [
+            custom_fn0 as *const () as i64,
+            custom_fn1 as *const () as i64,
+            custom_fn2 as *const () as i64,
+        ];
+        let mut hot_out: [i64; 2] = [-1, -1];
+        let fp = codegen_cranelift::pran_jit_pgo_profile_and_compile(
+            types.as_ptr() as i64,
+            types.len() as i64,
+            vt.as_ptr() as i64,
+            3,
+            hot_out.as_mut_ptr() as i64,
+        );
+        assert_ne!(fp, 0);
+        assert_eq!(hot_out, [0, 1]);
+
+        let loop_fn: extern "C" fn(i64, i64, i64) -> i64 = unsafe { std::mem::transmute(fp) };
+        let got = loop_fn(types.as_ptr() as i64, types.len() as i64, vt.as_ptr() as i64);
+        let expected: i64 = types
+            .iter()
+            .enumerate()
+            .map(|(i, &tid)| match tid {
+                0 => custom_fn0(i as i64),
+                1 => custom_fn1(i as i64),
+                _ => custom_fn2(i as i64),
+            })
+            .sum();
+        assert_eq!(got, expected);
+    }
+}
