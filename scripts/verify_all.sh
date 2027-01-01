@@ -68,6 +68,7 @@ run_pos "safe_channel_demo" "$PRANC" run examples/safe_channel_demo.pran
 run_pos "pingpong_filter" "$PRANC" run examples/pingpong_filter.pran
 run_pos "mega_pgo_jit (--bundle=jit)" "$PRANC" run examples/mega_pgo_jit.pran --bundle=jit
 run_pos "pran_exchange (--bundle=jit)" "$PRANC" run examples/pran_exchange.pran --bundle=jit
+run_pos "adaptive_laws_jit (--bundle=jit)" "$PRANC" run examples/adaptive_laws_jit.pran --bundle=jit
 
 echo "=== 3. Pran-Only Compute Benchmarks ==="
 run_pos "bench world_sim" "$PRANC" run benchmarks/world_sim.pran --bundle=nogc --release
@@ -76,6 +77,7 @@ run_pos "bench dijkstra_200k" "$PRANC" run benchmarks/dijkstra_200k.pran --bundl
 
 echo "=== 4. Negative Compile-Time Tests ==="
 run_neg tests/err_alias.pran "aliasing"
+run_neg tests/err_budget.pran "budget"
 run_neg tests/err_checkfree.pran "checkfree"
 run_neg tests/err_escape.pran "bucket escape"
 run_neg tests/err_gpu_illegal.pran "@gpu"

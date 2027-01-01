@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,11 +15,24 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
 
+use crate::adaptive::{Algorithm1Controller, LightConeController, LindyController, ShadowTaxModel};
 use crate::ast::*;
 use crate::parser::Parser;
 
 static LAST_JIT_US: AtomicI64 = AtomicI64::new(0);
 static LAST_JIT_BYTES: AtomicI64 = AtomicI64::new(0);
+
+thread_local! {
+    static JIT_STR_VARS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+fn is_str_expr(e: &Expr) -> bool {
+    match e {
+        Expr::Str(..) | Expr::InterpStr(..) => true,
+        Expr::Ident(n, _) => JIT_STR_VARS.with(|sv| sv.borrow().contains(n)),
+        _ => false,
+    }
+}
 
 struct HotRulePool {
     modules: Vec<JITModule>,
@@ -689,6 +703,16 @@ pub fn run_jit(
             builder.symbol(sym, *s);
         }
     }
+    // Wire live GC stats into ShadowTaxModel for Algorithm 1
+    let live_hook = unsafe { lib.get::<extern "C" fn() -> i64>(b"pran_gc_live_bytes") }
+        .ok()
+        .map(|s| *s);
+    let cycles_hook = unsafe { lib.get::<extern "C" fn() -> i64>(b"pran_gc_cycles") }
+        .ok()
+        .map(|s| *s);
+    if let (Some(l), Some(c)) = (live_hook, cycles_hook) {
+        let _ = GC_SHADOW_HOOKS.set((l, c));
+    }
     // Register in-process Cranelift hot-rule & PGO megamorphic JIT compilers
     builder.symbol("pran_jit_compile_rule", pran_jit_compile_rule as *const u8);
     builder.symbol(
@@ -705,6 +729,14 @@ pub fn run_jit(
     );
     builder.symbol("pran_last_jit_us", pran_last_jit_us as *const u8);
     builder.symbol("pran_last_jit_bytes", pran_last_jit_bytes as *const u8);
+    builder.symbol("pran_adaptive_new", pran_adaptive_new as *const u8);
+    builder.symbol(
+        "pran_adaptive_register_rule",
+        pran_adaptive_register_rule as *const u8,
+    );
+    builder.symbol("pran_adaptive_exec", pran_adaptive_exec as *const u8);
+    builder.symbol("pran_adaptive_stats", pran_adaptive_stats as *const u8);
+    builder.symbol("pran_adaptive_destroy", pran_adaptive_destroy as *const u8);
 
     let mut module = JITModule::new(builder);
     let mut user_funcs: HashMap<String, (FuncId, bool)> = HashMap::new(); // (id, is_void)
@@ -749,6 +781,15 @@ pub fn run_jit(
 
         let mut vars: HashMap<String, Variable> = HashMap::new();
         let mut next_var = 0usize;
+        JIT_STR_VARS.with(|sv| {
+            let mut s = sv.borrow_mut();
+            s.clear();
+            for p in &f.params {
+                if matches!(&p.ty, Type::Named(n, _) if n == "str" || n == "String") {
+                    s.insert(p.name.clone());
+                }
+            }
+        });
         let params_vals: Vec<Value> = fb.block_params(entry).to_vec();
         for (p, v) in f.params.iter().zip(params_vals.into_iter()) {
             let var = Variable::from_u32(next_var as u32);
@@ -810,13 +851,23 @@ fn compile_block_i64(
             break;
         }
         match s {
-            Stmt::Let { name, expr, .. } | Stmt::Var { name, expr, .. } => {
+            Stmt::Let { name, ty, expr, .. } | Stmt::Var { name, ty, expr, .. } => {
+                let is_str = matches!(ty, Some(Type::Named(n, _)) if n == "str" || n == "String")
+                    || is_str_expr(expr);
                 let v = compile_expr_i64(fb, module, expr, vars, next_var, user_funcs, terminated)?;
                 let var = Variable::from_u32(*next_var as u32);
                 *next_var += 1;
                 fb.declare_var(var, types::I64);
                 fb.def_var(var, v);
                 vars.insert(name.clone(), var);
+                JIT_STR_VARS.with(|sv| {
+                    let mut s = sv.borrow_mut();
+                    if is_str {
+                        s.insert(name.clone());
+                    } else {
+                        s.remove(name);
+                    }
+                });
             }
             Stmt::Return { expr, .. } => {
                 let v = if let Some(e) = expr {
@@ -1126,7 +1177,7 @@ fn compile_expr_i64(
                                         let v = compile_expr_i64(
                                             fb, module, e, vars, next_var, user_funcs, terminated,
                                         )?;
-                                        if matches!(e.as_ref(), Expr::Str(..)) {
+                                        if is_str_expr(e) {
                                             call_rt_i64(fb, module, "pran_print_str", &[v], false)?;
                                         } else {
                                             call_rt_i64(fb, module, "pran_print_i64", &[v], false)?;
@@ -1143,7 +1194,11 @@ fn compile_expr_i64(
                             let v = compile_expr_i64(
                                 fb, module, other, vars, next_var, user_funcs, terminated,
                             )?;
-                            call_rt_i64(fb, module, "pran_print_i64", &[v], false)?;
+                            if is_str_expr(other) {
+                                call_rt_i64(fb, module, "pran_print_str", &[v], false)?;
+                            } else {
+                                call_rt_i64(fb, module, "pran_print_i64", &[v], false)?;
+                            }
                         }
                     }
                 }
@@ -1278,6 +1333,21 @@ fn compile_expr_i64(
                 "pran_last_jit_bytes" => {
                     return call_rt_i64(fb, module, "pran_last_jit_bytes", &[], true);
                 }
+                "pran_adaptive_new" => {
+                    return call_rt_i64(fb, module, "pran_adaptive_new", &vals, true);
+                }
+                "pran_adaptive_register_rule" => {
+                    return call_rt_i64(fb, module, "pran_adaptive_register_rule", &vals, true);
+                }
+                "pran_adaptive_exec" => {
+                    return call_rt_i64(fb, module, "pran_adaptive_exec", &vals, true);
+                }
+                "pran_adaptive_stats" => {
+                    return call_rt_i64(fb, module, "pran_adaptive_stats", &vals, true);
+                }
+                "pran_adaptive_destroy" => {
+                    return call_rt_i64(fb, module, "pran_adaptive_destroy", &vals, false);
+                }
                 "pran_http_start" => {
                     return call_rt_i64(fb, module, "pran_http_start", &vals, true);
                 }
@@ -1367,5 +1437,699 @@ fn compile_binop_i64(fb: &mut FunctionBuilder, op: BinOp, a: Value, b: Value) ->
             let r = fb.ins().bor(ca, cb);
             fb.ins().uextend(types::I64, r)
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Adaptive Runtime Law Engine — Live Cranelift JIT Integration
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdaptivePolicyKind {
+    PureAot = 0,
+    PureEager = 1,
+    FixedGlobalT = 2,
+    Algorithm1 = 3,
+    LightConeOde = 4,
+    LindyCurve = 5,
+}
+
+impl AdaptivePolicyKind {
+    pub fn from_id(id: i64) -> Self {
+        match id {
+            0 => Self::PureAot,
+            1 => Self::PureEager,
+            2 => Self::FixedGlobalT,
+            3 => Self::Algorithm1,
+            4 => Self::LightConeOde,
+            5 => Self::LindyCurve,
+            _ => Self::Algorithm1,
+        }
+    }
+}
+
+struct RegisteredRule {
+    fn_decl: FnDecl,
+    work_units: u64,
+    calls: u64,
+    jit_ptr: Option<extern "C" fn(i64) -> i64>,
+    last_aot_ns: f64,
+    last_jit_ns: f64,
+}
+
+enum PolicyState {
+    PureAot,
+    PureEager {
+        cache: crate::adaptive::LfuCache,
+    },
+    FixedGlobalT {
+        threshold: u64,
+        cache: crate::adaptive::LfuCache,
+    },
+    Algorithm1 {
+        ctl: Algorithm1Controller,
+        shadow_tax: ShadowTaxModel,
+    },
+    LightConeOde {
+        ctl: LightConeController,
+        cache: crate::adaptive::LfuCache,
+        total_calls: u64,
+    },
+    LindyCurve {
+        ctl: LindyController,
+        cache: crate::adaptive::LfuCache,
+    },
+}
+
+pub struct AdaptiveRuntime {
+    policy_kind: AdaptivePolicyKind,
+    policy: PolicyState,
+    rules: HashMap<i64, RegisteredRule>,
+    pub compiles: u64,
+    pub evictions: u64,
+    pub jit_hits: u64,
+    pub aot_hits: u64,
+    pub post_freeze_compiles: u64,
+    gc_live_hook: Option<extern "C" fn() -> i64>,
+    gc_cycles_hook: Option<extern "C" fn() -> i64>,
+}
+
+impl AdaptiveRuntime {
+    pub fn new(policy_id: i64, cache_cap: usize, param_a_milli: i64, param_b_milli: i64) -> Self {
+        let kind = AdaptivePolicyKind::from_id(policy_id);
+        let cap = if cache_cap == 0 { 64 } else { cache_cap };
+        let policy = match kind {
+            AdaptivePolicyKind::PureAot => PolicyState::PureAot,
+            AdaptivePolicyKind::PureEager => PolicyState::PureEager {
+                cache: crate::adaptive::LfuCache::new(cap),
+            },
+            AdaptivePolicyKind::FixedGlobalT => PolicyState::FixedGlobalT {
+                threshold: param_a_milli.max(1) as u64,
+                cache: crate::adaptive::LfuCache::new(cap),
+            },
+            AdaptivePolicyKind::Algorithm1 => {
+                let r_u = if param_a_milli > 1000 {
+                    param_a_milli as f64 / 1000.0
+                } else {
+                    2.5
+                };
+                let default_omega = if param_b_milli > 0 {
+                    param_b_milli as f64 / 1000.0
+                } else {
+                    80.0
+                };
+                PolicyState::Algorithm1 {
+                    ctl: Algorithm1Controller::new(cap, r_u, default_omega, 1.0),
+                    shadow_tax: ShadowTaxModel::new(64.0 * 1024.0 * 1024.0, 200.0, 0.25),
+                }
+            }
+            AdaptivePolicyKind::LightConeOde => {
+                let s = if param_a_milli > 0 {
+                    (param_a_milli as f64 / 1000.0).clamp(0.05, 0.99)
+                } else {
+                    0.5
+                };
+                let b = if param_b_milli >= 1000 {
+                    param_b_milli as f64 / 1000.0
+                } else {
+                    10.0
+                };
+                PolicyState::LightConeOde {
+                    ctl: LightConeController::new(s, b),
+                    cache: crate::adaptive::LfuCache::new(cap),
+                    total_calls: 0,
+                }
+            }
+            AdaptivePolicyKind::LindyCurve => {
+                let theta = if param_a_milli > 0 {
+                    param_a_milli as f64 / 1000.0
+                } else {
+                    16.0
+                };
+                let gamma = if param_b_milli > 1000 {
+                    param_b_milli as f64 / 1000.0
+                } else {
+                    2.5
+                };
+                PolicyState::LindyCurve {
+                    ctl: LindyController::new(theta, 1000.0, gamma),
+                    cache: crate::adaptive::LfuCache::new(cap),
+                }
+            }
+        };
+
+        Self {
+            policy_kind: kind,
+            policy,
+            rules: HashMap::new(),
+            compiles: 0,
+            evictions: 0,
+            jit_hits: 0,
+            aot_hits: 0,
+            post_freeze_compiles: 0,
+            gc_live_hook: None,
+            gc_cycles_hook: None,
+        }
+    }
+
+    pub fn set_gc_hooks(
+        &mut self,
+        live: extern "C" fn() -> i64,
+        cycles: extern "C" fn() -> i64,
+    ) {
+        self.gc_live_hook = Some(live);
+        self.gc_cycles_hook = Some(cycles);
+    }
+
+    pub fn register_rule(&mut self, rule_id: i64, src: &str, work_units: i64) -> bool {
+        let prog = match Parser::parse_str(src) {
+            Ok(p) => p,
+            Err(_) => return false,
+        };
+        let Some(f) = prog.items.iter().find_map(|it| match it {
+            TopItem::Fn(fd) => Some(fd.clone()),
+            _ => None,
+        }) else {
+            return false;
+        };
+        // Promise Gate: reject GC `fun` or impure calls
+        if f.kind != FnKind::Pfun || fn_contains_forbidden_rule_call(&f.body) {
+            return false;
+        }
+        self.rules.insert(
+            rule_id,
+            RegisteredRule {
+                fn_decl: f,
+                work_units: work_units.max(1) as u64,
+                calls: 0,
+                jit_ptr: None,
+                last_aot_ns: 0.0,
+                last_jit_ns: 0.0,
+            },
+        );
+        true
+    }
+
+    fn compile_fn_decl(f: &FnDecl) -> Option<(extern "C" fn(i64) -> i64, u64, usize)> {
+        let t0 = Instant::now();
+        let mut flag_builder = settings::builder();
+        let _ = flag_builder.set("opt_level", "speed");
+        let _ = flag_builder.set("use_colocated_libcalls", "false");
+        let _ = flag_builder.set("is_pic", "false");
+        let isa_builder = cranelift_native::builder().ok()?;
+        let isa = isa_builder.finish(settings::Flags::new(flag_builder)).ok()?;
+        let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+        let mut module = JITModule::new(builder);
+        let mut ctx = module.make_context();
+
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(types::I64));
+        let fid = module.declare_function(&f.name, Linkage::Export, &sig).ok()?;
+        ctx.func.signature = sig;
+
+        let mut fb_ctx = FunctionBuilderContext::new();
+        let mut fb = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
+        let entry = fb.create_block();
+        fb.append_block_params_for_function_params(entry);
+        fb.switch_to_block(entry);
+        fb.seal_block(entry);
+
+        let mut vars: HashMap<String, Variable> = HashMap::new();
+        let mut next_var = 0usize;
+        JIT_STR_VARS.with(|sv| {
+            let mut s = sv.borrow_mut();
+            s.clear();
+            for p in &f.params {
+                if matches!(&p.ty, Type::Named(n, _) if n == "str" || n == "String") {
+                    s.insert(p.name.clone());
+                }
+            }
+        });
+        let pval = fb.block_params(entry)[0];
+        if let Some(p0) = f.params.first() {
+            let var = Variable::from_u32(next_var as u32);
+            next_var += 1;
+            fb.declare_var(var, types::I64);
+            fb.def_var(var, pval);
+            vars.insert(p0.name.clone(), var);
+        }
+
+        let mut dummy_funcs: HashMap<String, (FuncId, bool)> = HashMap::new();
+        let mut terminated = false;
+        let ret_val = compile_block_i64(
+            &mut fb,
+            &mut module,
+            &f.body,
+            &mut vars,
+            &mut next_var,
+            &mut dummy_funcs,
+            &mut terminated,
+        )
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| fb.ins().iconst(types::I64, 0));
+        if !terminated {
+            fb.ins().return_(&[ret_val]);
+        }
+        fb.finalize();
+
+        module.define_function(fid, &mut ctx).ok()?;
+        let code_bytes = ctx
+            .compiled_code()
+            .map(|c| c.code_buffer().len())
+            .unwrap_or(0);
+        module.clear_context(&mut ctx);
+        let _ = module.finalize_definitions();
+        let ptr = module.get_finalized_function(fid);
+        if let Ok(mut pool) = hot_pool().lock() {
+            pool.modules.push(module);
+        }
+        let elapsed_us = t0.elapsed().as_micros() as u64;
+        let func: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(ptr) };
+        Some((func, elapsed_us, code_bytes))
+    }
+
+    pub fn exec(&mut self, rule_id: i64, arg0: i64, now_us: i64, horizon_b_milli: i64) -> i64 {
+        let Some(rule_ref) = self.rules.get_mut(&rule_id) else {
+            return 0;
+        };
+        rule_ref.calls += 1;
+        let calls = rule_ref.calls;
+        let work_units = rule_ref.work_units;
+        let already_compiled = rule_ref.jit_ptr.is_some();
+
+        // Update ShadowTaxModel live GC stats if hooks attached
+        if let PolicyState::Algorithm1 {
+            ref mut shadow_tax, ..
+        } = self.policy
+        {
+            if let (Some(live_fn), Some(cyc_fn)) = (self.gc_live_hook, self.gc_cycles_hook) {
+                let live = live_fn().max(0) as f64;
+                let cyc = cyc_fn().max(0) as u64;
+                let jit_bytes = LAST_JIT_BYTES.load(Ordering::Relaxed).max(0) as f64;
+                shadow_tax.update_gc_stats(live, jit_bytes, cyc);
+            }
+        }
+
+        // Fast path: rule already resident in JIT cache
+        if already_compiled {
+            let jit_fn = rule_ref.jit_ptr.unwrap();
+            match &mut self.policy {
+                PolicyState::PureAot => {}
+                PolicyState::PureEager { cache }
+                | PolicyState::FixedGlobalT { cache, .. }
+                | PolicyState::LightConeOde { cache, .. }
+                | PolicyState::LindyCurve { cache, .. } => {
+                    cache.touch(rule_id, calls);
+                }
+                PolicyState::Algorithm1 { ctl, .. } => {
+                    let _ = ctl.observe_and_decide(rule_id, None);
+                }
+            }
+            self.jit_hits += 1;
+            let t0 = Instant::now();
+            let res = jit_fn(arg0);
+            let jit_ns = t0.elapsed().as_nanos() as f64;
+            if let Some(r) = self.rules.get_mut(&rule_id) {
+                r.last_jit_ns = jit_ns;
+                if let PolicyState::Algorithm1 { ref mut ctl, .. } = self.policy {
+                    if r.last_aot_ns > jit_ns && jit_ns >= 0.0 {
+                        let q = (r.last_aot_ns - jit_ns).max(1.0) / 100.0;
+                        ctl.record_compile_timing(rule_id, r.last_jit_ns / 1000.0 + 1.0, Some(q));
+                    }
+                }
+            }
+            return res;
+        }
+
+        // Policy decision for compiling `rule_id`
+        let mut is_past_freeze = false;
+        let should_compile = match &mut self.policy {
+            PolicyState::PureAot => false,
+            PolicyState::PureEager { .. } => true, // Unconditional eager thrashing baseline
+            PolicyState::FixedGlobalT { threshold, .. } => calls >= *threshold, // Global T baseline
+            PolicyState::Algorithm1 { ctl, shadow_tax } => {
+                let base_omega = ctl
+                    .rules
+                    .get(&rule_id)
+                    .map(|r| r.omega_hat)
+                    .unwrap_or(ctl.default_omega);
+                let eff_omega = shadow_tax.omega_eff(base_omega, 4096.0, 0.0);
+                ctl.observe_and_decide(rule_id, Some(eff_omega))
+            }
+            PolicyState::LightConeOde {
+                ctl,
+                cache,
+                total_calls,
+            } => {
+                *total_calls += 1;
+                if horizon_b_milli >= 1000 {
+                    let b = horizon_b_milli as f64 / 1000.0;
+                    if (ctl.b - b).abs() > 1e-6 {
+                        *ctl = LightConeController::new(ctl.s, b);
+                    }
+                }
+                let t_norm = (now_us as f64 / 1000.0).max(0.0);
+                if t_norm > ctl.t_stop {
+                    is_past_freeze = true;
+                    false
+                } else if !cache.can_admit(calls) {
+                    false
+                } else {
+                    let est_rate = (calls as f64) / (*total_calls as f64).max(1.0);
+                    ctl.should_compile(t_norm, est_rate * (work_units as f64).max(1.0))
+                }
+            }
+            PolicyState::LindyCurve { ctl, cache } => {
+                if horizon_b_milli > 0 {
+                    ctl.t0 = horizon_b_milli as f64;
+                }
+                if !cache.can_admit(calls) {
+                    false
+                } else {
+                    ctl.observe_and_decide(rule_id, now_us.max(0) as f64)
+                }
+            }
+        };
+
+        if should_compile {
+            let fn_decl = self.rules.get(&rule_id).unwrap().fn_decl.clone();
+            if let Some((jit_fn, compile_us, code_bytes)) = Self::compile_fn_decl(&fn_decl) {
+                LAST_JIT_US.store(compile_us as i64, Ordering::Relaxed);
+                LAST_JIT_BYTES.store(code_bytes as i64, Ordering::Relaxed);
+                self.compiles += 1;
+                if is_past_freeze {
+                    self.post_freeze_compiles += 1;
+                }
+                let evicted = match &mut self.policy {
+                    PolicyState::PureAot => None,
+                    PolicyState::PureEager { cache }
+                    | PolicyState::FixedGlobalT { cache, .. }
+                    | PolicyState::LightConeOde { cache, .. }
+                    | PolicyState::LindyCurve { cache, .. } => cache.insert(rule_id, calls),
+                    PolicyState::Algorithm1 { ctl, .. } => {
+                        ctl.record_compile_timing(
+                            rule_id,
+                            (compile_us as f64).max(1.0) / (work_units as f64).max(1.0),
+                            None,
+                        );
+                        ctl.mark_compiled(rule_id)
+                    }
+                };
+                if let Some(victim_id) = evicted {
+                    self.evictions += 1;
+                    if let Some(victim) = self.rules.get_mut(&victim_id) {
+                        victim.jit_ptr = None;
+                    }
+                }
+                if let Some(r) = self.rules.get_mut(&rule_id) {
+                    r.jit_ptr = Some(jit_fn);
+                }
+                self.jit_hits += 1;
+                return jit_fn(arg0);
+            }
+        }
+
+        // Baseline / AOT AST evaluator
+        self.aot_hits += 1;
+        let t0 = Instant::now();
+        let res = eval_fn_i64(&self.rules.get(&rule_id).unwrap().fn_decl, arg0);
+        let aot_ns = t0.elapsed().as_nanos() as f64;
+        if let Some(r) = self.rules.get_mut(&rule_id) {
+            r.last_aot_ns = aot_ns;
+        }
+        res
+    }
+
+    pub fn stat(&self, stat_kind: i64) -> i64 {
+        match stat_kind {
+            0 => self.compiles as i64,
+            1 => self.evictions as i64,
+            2 => self.jit_hits as i64,
+            3 => self.aot_hits as i64,
+            4 => self.post_freeze_compiles as i64,
+            5 => match &self.policy {
+                PolicyState::Algorithm1 { ctl, .. } => (ctl.estimated_skew() * 1000.0).round() as i64,
+                PolicyState::LightConeOde { ctl, .. } => (ctl.s * 1000.0).round() as i64,
+                _ => 1000,
+            },
+            _ => 0,
+        }
+    }
+
+    pub fn policy_kind(&self) -> AdaptivePolicyKind {
+        self.policy_kind
+    }
+
+    pub fn light_cone_t_stop(&self) -> Option<f64> {
+        match &self.policy {
+            PolicyState::LightConeOde { ctl, .. } => Some(ctl.t_stop),
+            _ => None,
+        }
+    }
+}
+
+fn eval_fn_i64(f: &FnDecl, arg0: i64) -> i64 {
+    let mut env: HashMap<String, i64> = HashMap::new();
+    if let Some(p0) = f.params.first() {
+        env.insert(p0.name.clone(), arg0);
+    }
+    let mut ret_val = None;
+    let v = eval_block_i64(&f.body, &mut env, &mut ret_val);
+    ret_val.unwrap_or(v)
+}
+
+fn eval_block_i64(blk: &Block, env: &mut HashMap<String, i64>, ret_out: &mut Option<i64>) -> i64 {
+    let mut last = 0i64;
+    for s in &blk.stmts {
+        if ret_out.is_some() {
+            return ret_out.unwrap();
+        }
+        match s {
+            Stmt::Let { name, expr, .. } | Stmt::Var { name, expr, .. } => {
+                let v = eval_expr_i64(expr, env, ret_out);
+                env.insert(name.clone(), v);
+                last = v;
+            }
+            Stmt::Return { expr, .. } => {
+                let v = expr
+                    .as_ref()
+                    .map(|e| eval_expr_i64(e, env, ret_out))
+                    .unwrap_or(0);
+                *ret_out = Some(v);
+                return v;
+            }
+            Stmt::Expr { expr, .. } => {
+                last = eval_expr_i64(expr, env, ret_out);
+            }
+            _ => {}
+        }
+    }
+    if ret_out.is_some() {
+        return ret_out.unwrap();
+    }
+    if let Some(tail) = &blk.tail {
+        eval_expr_i64(tail, env, ret_out)
+    } else {
+        last
+    }
+}
+
+fn eval_expr_i64(expr: &Expr, env: &mut HashMap<String, i64>, ret_out: &mut Option<i64>) -> i64 {
+    match expr {
+        Expr::Int(n, _, _) => *n,
+        Expr::Bool(b, _) => if *b { 1 } else { 0 },
+        Expr::Ident(n, _) => env.get(n).copied().unwrap_or(0),
+        Expr::Unary { op, expr, .. } => {
+            let v = eval_expr_i64(expr, env, ret_out);
+            match op {
+                UnOp::Neg => v.wrapping_neg(),
+                UnOp::Not => if v == 0 { 1 } else { 0 },
+                UnOp::BitNot => !v,
+            }
+        }
+        Expr::Binary { op, lhs, rhs, .. } => {
+            let a = eval_expr_i64(lhs, env, ret_out);
+            let b = eval_expr_i64(rhs, env, ret_out);
+            match op {
+                BinOp::Add => a.wrapping_add(b),
+                BinOp::Sub => a.wrapping_sub(b),
+                BinOp::Mul => a.wrapping_mul(b),
+                BinOp::Div => if b == 0 { 0 } else { a.wrapping_div(b) },
+                BinOp::Rem => if b == 0 { 0 } else { a.wrapping_rem(b) },
+                BinOp::BitAnd => a & b,
+                BinOp::BitOr => a | b,
+                BinOp::BitXor => a ^ b,
+                BinOp::Shl => a.wrapping_shl((b & 63) as u32),
+                BinOp::Shr => a.wrapping_shr((b & 63) as u32),
+                BinOp::Eq => if a == b { 1 } else { 0 },
+                BinOp::Ne => if a != b { 1 } else { 0 },
+                BinOp::Lt => if a < b { 1 } else { 0 },
+                BinOp::Le => if a <= b { 1 } else { 0 },
+                BinOp::Gt => if a > b { 1 } else { 0 },
+                BinOp::Ge => if a >= b { 1 } else { 0 },
+                BinOp::And => if a != 0 && b != 0 { 1 } else { 0 },
+                BinOp::Or => if a != 0 || b != 0 { 1 } else { 0 },
+            }
+        }
+        Expr::Assign {
+            op, target, value, ..
+        } => {
+            let rhs = eval_expr_i64(value, env, ret_out);
+            if let Expr::Ident(name, _) = target.as_ref() {
+                let cur = env.get(name).copied().unwrap_or(0);
+                let next = match op {
+                    AssignOp::Assign => rhs,
+                    AssignOp::AddAssign => cur.wrapping_add(rhs),
+                    AssignOp::SubAssign => cur.wrapping_sub(rhs),
+                    AssignOp::MulAssign => cur.wrapping_mul(rhs),
+                    AssignOp::DivAssign => if rhs == 0 { 0 } else { cur.wrapping_div(rhs) },
+                    AssignOp::RemAssign => if rhs == 0 { 0 } else { cur.wrapping_rem(rhs) },
+                    AssignOp::AndAssign => cur & rhs,
+                    AssignOp::OrAssign => cur | rhs,
+                    AssignOp::XorAssign => cur ^ rhs,
+                };
+                env.insert(name.clone(), next);
+                next
+            } else {
+                rhs
+            }
+        }
+        Expr::Block(b) => eval_block_i64(b, env, ret_out),
+        Expr::If {
+            cond,
+            then_blk,
+            else_expr,
+            ..
+        } => {
+            if eval_expr_i64(cond, env, ret_out) != 0 {
+                eval_block_i64(then_blk, env, ret_out)
+            } else if let Some(ee) = else_expr {
+                eval_expr_i64(ee, env, ret_out)
+            } else {
+                0
+            }
+        }
+        Expr::While { cond, body, .. } => {
+            let mut guard = 0usize;
+            while eval_expr_i64(cond, env, ret_out) != 0 && guard < 10_000_000 {
+                let _ = eval_block_i64(body, env, ret_out);
+                if ret_out.is_some() {
+                    return ret_out.unwrap();
+                }
+                guard += 1;
+            }
+            0
+        }
+        Expr::For {
+            var,
+            start,
+            end,
+            inclusive,
+            body,
+            ..
+        } => {
+            let lo = eval_expr_i64(start, env, ret_out);
+            let hi = eval_expr_i64(end, env, ret_out);
+            let mut i = lo;
+            while if *inclusive { i <= hi } else { i < hi } {
+                env.insert(var.clone(), i);
+                let _ = eval_block_i64(body, env, ret_out);
+                if ret_out.is_some() {
+                    return ret_out.unwrap();
+                }
+                i += 1;
+            }
+            0
+        }
+        Expr::Cast { expr, .. } => eval_expr_i64(expr, env, ret_out),
+        _ => 0,
+    }
+}
+
+fn adaptive_handles() -> &'static Mutex<HashMap<i64, AdaptiveRuntime>> {
+    static HANDLES: OnceLock<Mutex<HashMap<i64, AdaptiveRuntime>>> = OnceLock::new();
+    HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static NEXT_ADAPTIVE_HANDLE: AtomicI64 = AtomicI64::new(1);
+
+static GC_SHADOW_HOOKS: OnceLock<(extern "C" fn() -> i64, extern "C" fn() -> i64)> = OnceLock::new();
+
+pub extern "C" fn pran_adaptive_new(
+    policy_id: i64,
+    cache_cap: i64,
+    param_a_milli: i64,
+    param_b_milli: i64,
+) -> i64 {
+    let h = NEXT_ADAPTIVE_HANDLE.fetch_add(1, Ordering::Relaxed);
+    let mut rt = AdaptiveRuntime::new(
+        policy_id,
+        cache_cap.max(0) as usize,
+        param_a_milli,
+        param_b_milli,
+    );
+    if let Some(&(live, cycles)) = GC_SHADOW_HOOKS.get() {
+        rt.set_gc_hooks(live, cycles);
+    }
+    if let Ok(mut map) = adaptive_handles().lock() {
+        map.insert(h, rt);
+    }
+    h
+}
+
+pub extern "C" fn pran_adaptive_register_rule(
+    handle: i64,
+    rule_id: i64,
+    src_cstr: *const i8,
+    work_units: i64,
+) -> i64 {
+    if src_cstr.is_null() {
+        return 0;
+    }
+    let src = match unsafe { CStr::from_ptr(src_cstr) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return 0,
+    };
+    if let Ok(mut map) = adaptive_handles().lock() {
+        if let Some(rt) = map.get_mut(&handle) {
+            return if rt.register_rule(rule_id, src, work_units) {
+                1
+            } else {
+                0
+            };
+        }
+    }
+    0
+}
+
+pub extern "C" fn pran_adaptive_exec(
+    handle: i64,
+    rule_id: i64,
+    arg0: i64,
+    now_us: i64,
+    horizon_b_milli: i64,
+) -> i64 {
+    if let Ok(mut map) = adaptive_handles().lock() {
+        if let Some(rt) = map.get_mut(&handle) {
+            return rt.exec(rule_id, arg0, now_us, horizon_b_milli);
+        }
+    }
+    0
+}
+
+pub extern "C" fn pran_adaptive_stats(handle: i64, stat_kind: i64) -> i64 {
+    if let Ok(map) = adaptive_handles().lock() {
+        if let Some(rt) = map.get(&handle) {
+            return rt.stat(stat_kind);
+        }
+    }
+    0
+}
+
+pub extern "C" fn pran_adaptive_destroy(handle: i64) {
+    if let Ok(mut map) = adaptive_handles().lock() {
+        map.remove(&handle);
     }
 }

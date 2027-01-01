@@ -116,7 +116,7 @@ pub fn check_program(prog: &Program, opts: &SemaOptions) -> Result<Vec<jvm_lift:
         if let Some(main_sig) = fns.get("main") {
             if main_sig.kind != FnKind::Pfun {
                 return Err(
-                    "soundness error: under --bundle=nogc, main() must be declared as 'pfun' or 'pfun(io)'"
+                    "[E0107] soundness error: under --bundle=nogc, main() must be declared as 'pfun' or 'pfun(io)'"
                         .to_string(),
                 );
             }
@@ -149,6 +149,7 @@ struct FnCtx<'a> {
     fns: &'a HashMap<String, FnSig>,
     var_types: HashMap<String, String>,
     bucket_vars: HashSet<String>,
+    bucket_bytes_used: u64,
     bounded_vars: HashMap<String, HashSet<String>>, // var -> set of arrays it is < len of
     len_equiv: HashMap<String, HashSet<String>>,    // array -> arrays known to have same .len
     moved_to_thread: HashSet<String>,
@@ -180,13 +181,13 @@ fn check_fn(
     if f.attrs.is_gpu {
         if f.kind != FnKind::Pfun {
             return Err(format!(
-                "@gpu contract violation in '{}': GPU kernels must be 'pfun', not 'fun'",
+                "[E0109] @gpu contract violation in '{}': GPU kernels must be 'pfun', not 'fun'",
                 f.name
             ));
         }
         if f.pfun_mod.allow_io {
             return Err(format!(
-                "@gpu contract violation in '{}': 'pfun(io)' is illegal inside @gpu",
+                "[E0109] @gpu contract violation in '{}': 'pfun(io)' is illegal inside @gpu",
                 f.name
             ));
         }
@@ -199,12 +200,79 @@ fn check_fn(
         fns,
         var_types,
         bucket_vars,
+        bucket_bytes_used: 0,
         bounded_vars: HashMap::new(),
         len_equiv: HashMap::new(),
         moved_to_thread: HashSet::new(),
     };
     check_block(&mut ctx, &f.body)?;
     Ok(())
+}
+
+fn is_pod_type(ty: &Type, structs: &HashMap<String, StructDecl>, visited: &mut HashSet<String>) -> bool {
+    match ty {
+        Type::Named(n, args) => match n.as_str() {
+            "i8" | "i16" | "i32" | "i64" | "i128"
+            | "u8" | "u16" | "u32" | "u64" | "u128"
+            | "isize" | "usize" | "f32" | "f64" | "bool" | "char" | "byte" | "ptr" => true,
+            "String" | "Vec" | "Map" | "HashMap" | "Box" | "GcRef" | "str" => false,
+            "Slice" | "Slab" | "Bucket" => args.iter().all(|a| is_pod_type(a, structs, visited)),
+            other => {
+                if !visited.insert(other.to_string()) {
+                    return true;
+                }
+                let ok = if let Some(sd) = structs.get(other) {
+                    sd.fields.iter().all(|f| is_pod_type(&f.ty, structs, visited))
+                } else {
+                    true
+                };
+                visited.remove(other);
+                ok
+            }
+        },
+        Type::Array(inner, _) => is_pod_type(inner, structs, visited),
+        Type::Option(inner) | Type::Leftover(inner) => is_pod_type(inner, structs, visited),
+        Type::Result(ok, err) => is_pod_type(ok, structs, visited) && is_pod_type(err, structs, visited),
+    }
+}
+
+fn elem_size_bytes(ty: &Type, structs: &HashMap<String, StructDecl>, visited: &mut HashSet<String>) -> u64 {
+    match ty {
+        Type::Named(n, _) => match n.as_str() {
+            "i8" | "u8" | "bool" | "byte" => 1,
+            "i16" | "u16" => 2,
+            "i32" | "u32" | "f32" | "char" => 4,
+            "i64" | "u64" | "f64" | "isize" | "usize" | "ptr" => 8,
+            "i128" | "u128" => 16,
+            other => {
+                if !visited.insert(other.to_string()) {
+                    return 8;
+                }
+                let sz = if let Some(sd) = structs.get(other) {
+                    sd.fields
+                        .iter()
+                        .map(|f| elem_size_bytes(&f.ty, structs, visited))
+                        .sum::<u64>()
+                        .max(8)
+                } else {
+                    8
+                };
+                visited.remove(other);
+                sz
+            }
+        },
+        Type::Array(inner, len) => elem_size_bytes(inner, structs, visited) * (*len as u64),
+        Type::Option(inner) | Type::Leftover(inner) => elem_size_bytes(inner, structs, visited) + 8,
+        Type::Result(ok, err) => {
+            elem_size_bytes(ok, structs, visited).max(elem_size_bytes(err, structs, visited)) + 8
+        }
+    }
+}
+
+fn type_size_from_name(name: &str, structs: &HashMap<String, StructDecl>) -> u64 {
+    let ty = Type::Named(name.to_string(), vec![]);
+    let mut visited = HashSet::new();
+    elem_size_bytes(&ty, structs, &mut visited)
 }
 
 fn is_io_call(name: &str) -> bool {
@@ -233,7 +301,7 @@ fn check_block(ctx: &mut FnCtx, blk: &Block) -> Result<(), String> {
                 if is_bucket_expr(expr, &ctx.bucket_vars) {
                     if ctx.f.attrs.is_gpu {
                         return Err(format!(
-                            "@gpu contract violation in '{}': dynamic Bucket[T] allocation is forbidden on GPU",
+                            "[E0109] @gpu contract violation in '{}': dynamic Bucket[T] allocation is forbidden on GPU",
                             ctx.f.name
                         ));
                     }
@@ -295,7 +363,7 @@ fn infer_struct_name(expr: &Expr) -> Option<String> {
 fn check_bucket_escape(ctx: &FnCtx, expr: &Expr) -> Result<(), String> {
     if ctx.f.kind == FnKind::Pfun && is_bucket_expr(expr, &ctx.bucket_vars) {
         return Err(format!(
-            "bucket escape error in pfun '{}': Bucket[T] or bucket-backed reference cannot escape defining pfun scope",
+            "[E0103] bucket escape error in pfun '{}': Bucket[T] or bucket-backed reference cannot escape defining pfun scope",
             ctx.f.name
         ));
     }
@@ -319,7 +387,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
         Expr::Ident(name, span) => {
             if ctx.moved_to_thread.contains(name) {
                 return Err(format!(
-                    "cross-thread ownership violation in '{}' at {}:{}: '{}' was moved to a spawned thread via pran_thread_spawn_owned and cannot be used in parent scope",
+                    "[E0111] cross-thread ownership violation in '{}' at {}:{}: '{}' was moved to a spawned thread via pran_thread_spawn_owned and cannot be used in parent scope",
                     ctx.f.name, span.line, span.col, name
                 ));
             }
@@ -357,7 +425,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                                     && ctx.f.owner_type.as_deref() != Some(sname.as_str())
                                 {
                                     return Err(format!(
-                                        "visibility error at {}:{}: cannot mutate pub(read) field '{}.{}' outside impl {}",
+                                        "[E0112] visibility error at {}:{}: cannot mutate pub(read) field '{}.{}' outside impl {}",
                                         span.line, span.col, sname, field, sname
                                     ));
                                 }
@@ -372,7 +440,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                     if let Expr::Ident(aname, _) = arr.as_ref() {
                         if ctx.f.params.iter().any(|p| &p.name == aname) {
                             return Err(format!(
-                                "bucket escape error in pfun '{}': cannot store bucket-backed reference into external parameter '{}'",
+                                "[E0103] bucket escape error in pfun '{}': cannot store bucket-backed reference into external parameter '{}'",
                                 ctx.f.name, aname
                             ));
                         }
@@ -381,9 +449,55 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
             }
         }
         Expr::Call {
-            callee, args, span, ..
+            callee,
+            type_args,
+            args,
+            span,
+            ..
         } => {
             if let Some(cname) = expr_path_name(callee) {
+                // E0102: non-POD type stored in Bucket[T] / Slab[T]
+                if (cname == "Bucket" || cname == "Slab" || cname.starts_with("Bucket__") || cname.starts_with("Slab__"))
+                    && !type_args.is_empty()
+                {
+                    for ta in type_args {
+                        let mut visited = HashSet::new();
+                        if !is_pod_type(ta, ctx.structs, &mut visited) {
+                            return Err(format!(
+                                "[E0102] non-POD type error in '{}' at {}:{}: '{}' cannot hold non-POD element type {:?}",
+                                ctx.f.name, span.line, span.col, cname, ta
+                            ));
+                        }
+                    }
+                }
+                // E0105: static pfun(budget: ...) overrun on Bucket[T](CONST_LEN)
+                if ctx.f.kind == FnKind::Pfun && (cname == "Bucket" || cname.starts_with("Bucket__")) {
+                    if let Some(budget) = ctx.f.pfun_mod.budget_bytes {
+                        if let Some(first_arg) = args.first() {
+                            if let Expr::Int(n, _, _) = first_arg.expr {
+                                if n > 0 {
+                                    let elem_bytes = if let Some(ta) = type_args.first() {
+                                        let mut visited = HashSet::new();
+                                        elem_size_bytes(ta, ctx.structs, &mut visited)
+                                    } else if let Some(suffix) = cname.strip_prefix("Bucket__") {
+                                        type_size_from_name(suffix, ctx.structs)
+                                    } else {
+                                        8
+                                    };
+                                    let alloc_bytes = (n as u64).saturating_mul(elem_bytes);
+                                    ctx.bucket_bytes_used = ctx.bucket_bytes_used.saturating_add(alloc_bytes);
+                                    if ctx.bucket_bytes_used > budget {
+                                        return Err(format!(
+                                            "[E0105] static budget overrun in pfun '{}' at {}:{}: Bucket allocation requires {} bytes, exceeding declared budget of {} bytes",
+                                            ctx.f.name, span.line, span.col, ctx.bucket_bytes_used, budget
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Check cross-thread linear move: pran_thread_spawn_owned(worker, handle)
                 if cname == "pran_thread_spawn_owned" && args.len() >= 2 {
                     check_expr(ctx, &args[0].expr)?;
@@ -401,13 +515,13 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                 if ctx.f.attrs.is_gpu {
                     if cname == ctx.f.name {
                         return Err(format!(
-                            "@gpu contract violation in '{}': recursion is forbidden inside @gpu kernels",
+                            "[E0109] @gpu contract violation in '{}': recursion is forbidden inside @gpu kernels",
                             ctx.f.name
                         ));
                     }
                     if is_io_call(&cname) || is_gc_call(&cname) || cname == "Bucket" {
                         return Err(format!(
-                            "@gpu contract violation in '{}': call to '{}' is forbidden inside @gpu",
+                            "[E0109] @gpu contract violation in '{}': call to '{}' is forbidden inside @gpu",
                             ctx.f.name, cname
                         ));
                     }
@@ -417,20 +531,20 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                 if ctx.f.kind == FnKind::Pfun {
                     if is_gc_call(&cname) {
                         return Err(format!(
-                            "pfun soundness violation in '{}' at {}:{}: GC call '{}' is forbidden inside pfun",
+                            "[E0101] pfun soundness violation in '{}' at {}:{}: GC call '{}' is forbidden inside pfun",
                             ctx.f.name, span.line, span.col, cname
                         ));
                     }
                     if is_io_call(&cname) && !ctx.f.pfun_mod.allow_io {
                         return Err(format!(
-                            "pfun soundness violation in '{}' at {}:{}: I/O call '{}' requires pfun(io)",
+                            "[E0106] pfun soundness violation in '{}' at {}:{}: I/O call '{}' requires pfun(io)",
                             ctx.f.name, span.line, span.col, cname
                         ));
                     }
                     if let Some(sig) = ctx.fns.get(&cname) {
                         if sig.kind == FnKind::Fun && !sig.is_extern {
                             return Err(format!(
-                                "pfun soundness violation in '{}' at {}:{}: cannot call GC fun '{}' from pfun",
+                                "[E0101] pfun soundness violation in '{}' at {}:{}: cannot call GC fun '{}' from pfun",
                                 ctx.f.name, span.line, span.col, cname
                             ));
                         }
@@ -439,20 +553,20 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                             let has_noio = sig.guarantees.iter().any(|g| g == "no_io");
                             if !has_nogc {
                                 return Err(format!(
-                                    "pfun soundness violation in '{}' at {}:{}: extern '{}' missing guarantee(no_gc)",
+                                    "[E0101] pfun soundness violation in '{}' at {}:{}: extern '{}' missing guarantee(no_gc)",
                                     ctx.f.name, span.line, span.col, cname
                                 ));
                             }
                             if !has_noio && !ctx.f.pfun_mod.allow_io {
                                 return Err(format!(
-                                    "pfun soundness violation in '{}' at {}:{}: extern '{}' missing guarantee(no_io) (or use pfun(io))",
+                                    "[E0106] pfun soundness violation in '{}' at {}:{}: extern '{}' missing guarantee(no_io) (or use pfun(io))",
                                     ctx.f.name, span.line, span.col, cname
                                 ));
                             }
                         }
                         if ctx.f.attrs.is_gpu && sig.kind == FnKind::Fun {
                             return Err(format!(
-                                "@gpu contract violation in '{}': cannot call fun '{}' from @gpu",
+                                "[E0109] @gpu contract violation in '{}': cannot call fun '{}' from @gpu",
                                 ctx.f.name, cname
                             ));
                         }
@@ -469,7 +583,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                                 for (prev_name, prev_mut) in &seen {
                                     if prev_name == &arg_name && (*prev_mut || p_mut) {
                                         return Err(format!(
-                                            "Rule 4 aliasing error in '{}' at {}:{}: variable '{}' passed multiple times to pfun '{}' with overlapping mut access",
+                                            "[E0104] Rule 4 aliasing error in '{}' at {}:{}: variable '{}' passed multiple times to pfun '{}' with overlapping mut access",
                                             ctx.f.name, span.line, span.col, arg_name, cname
                                         ));
                                     }
@@ -510,7 +624,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                     };
                     if !proved {
                         return Err(format!(
-                            "@checkfree bounds proof error in '{}' at {}:{}: index into '{}' is not statically proved in-bounds",
+                            "[E0108] @checkfree bounds proof error in '{}' at {}:{}: index into '{}' is not statically proved in-bounds",
                             ctx.f.name, span.line, span.col, arr_name
                         ));
                     }
@@ -639,7 +753,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                                 if let Some(vd) = ed.variants.iter().find(|v| &v.name == variant) {
                                     if bindings.len() != vd.fields.len() {
                                         return Err(format!(
-                                            "match arity mismatch at {}:{}: variant '{}::{}' expects {} binding(s), found {}",
+                                            "[E0112] match arity mismatch at {}:{}: variant '{}::{}' expects {} binding(s), found {}",
                                             arm.span.line,
                                             arm.span.col,
                                             en,
@@ -657,7 +771,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                                     target_enum = Some(ed);
                                     if bindings.len() != vd.fields.len() {
                                         return Err(format!(
-                                            "match arity mismatch at {}:{}: variant '{}' expects {} binding(s), found {}",
+                                            "[E0112] match arity mismatch at {}:{}: variant '{}' expects {} binding(s), found {}",
                                             arm.span.line,
                                             arm.span.col,
                                             variant,
@@ -685,7 +799,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                         .collect();
                     if !missing.is_empty() {
                         return Err(format!(
-                            "non-exhaustive match on enum '{}' at {}:{}: missing variant(s): {}",
+                            "[E0112] non-exhaustive match on enum '{}' at {}:{}: missing variant(s): {}",
                             ed.name,
                             span.line,
                             span.col,
@@ -694,12 +808,12 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                     }
                 } else if covered_variants.contains("Some") && !covered_variants.contains("None") {
                     return Err(format!(
-                        "non-exhaustive match on Option at {}:{}: missing 'None'",
+                        "[E0112] non-exhaustive match on Option at {}:{}: missing 'None'",
                         span.line, span.col
                     ));
                 } else if covered_variants.contains("Ok") && !covered_variants.contains("Err") {
                     return Err(format!(
-                        "non-exhaustive match on Result at {}:{}: missing 'Err'",
+                        "[E0112] non-exhaustive match on Result at {}:{}: missing 'Err'",
                         span.line, span.col
                     ));
                 }
@@ -713,7 +827,7 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
             );
             if !ok_ret {
                 return Err(format!(
-                    "try operator '?' return-type mismatch in '{}' at {}:{}: enclosing function returns {:?}, expected Option[T] or Result[T, E]",
+                    "[E0112] try operator '?' return-type mismatch in '{}' at {}:{}: enclosing function returns {:?}, expected Option[T] or Result[T, E]",
                     ctx.f.name, span.line, span.col, ctx.f.ret_ty
                 ));
             }

@@ -1,0 +1,94 @@
+// Adaptive Runtime Laws Demo — 32-rule Zipfian multi-tenant benchmark
+// Compare PureEager, FixedGlobalT, Algorithm1 (Admission-Gated LFU + Cost-Normalized),
+// LightConeODE (Event-Horizon Freeze), and LindyCurve (s-independent).
+// Run with: pran run examples/adaptive_laws_jit.pran --bundle=jit
+
+pfun register_catalog(h: i64) {
+    let _r0  = pran_adaptive_register_rule(h, 0,  r"pfun r0(x: i64) -> i64 { x * 3 + 7 }", 16)
+    let _r1  = pran_adaptive_register_rule(h, 1,  r"pfun r1(x: i64) -> i64 { x * 5 - 3 }", 14)
+    let _r2  = pran_adaptive_register_rule(h, 2,  r"pfun r2(x: i64) -> i64 { x * 7 + 11 }", 12)
+    let _r3  = pran_adaptive_register_rule(h, 3,  r"pfun r3(x: i64) -> i64 { x * 11 - 5 }", 11)
+    let _r4  = pran_adaptive_register_rule(h, 4,  r"pfun r4(x: i64) -> i64 { x * 13 + 19 }", 10)
+    let _r5  = pran_adaptive_register_rule(h, 5,  r"pfun r5(x: i64) -> i64 { x * 17 + 1 }", 9)
+    let _r6  = pran_adaptive_register_rule(h, 6,  r"pfun r6(x: i64) -> i64 { x * 19 - 7 }", 8)
+    let _r7  = pran_adaptive_register_rule(h, 7,  r"pfun r7(x: i64) -> i64 { x * 23 + 3 }", 7)
+    let _r8  = pran_adaptive_register_rule(h, 8,  r"pfun r8(x: i64) -> i64 { x * 29 - 11 }", 6)
+    let _r9  = pran_adaptive_register_rule(h, 9,  r"pfun r9(x: i64) -> i64 { x * 31 + 13 }", 6)
+    let _r10 = pran_adaptive_register_rule(h, 10, r"pfun r10(x: i64) -> i64 { x * 37 - 17 }", 5)
+    let _r11 = pran_adaptive_register_rule(h, 11, r"pfun r11(x: i64) -> i64 { x * 41 + 2 }", 5)
+    let _r12 = pran_adaptive_register_rule(h, 12, r"pfun r12(x: i64) -> i64 { x * 43 - 19 }", 5)
+    let _r13 = pran_adaptive_register_rule(h, 13, r"pfun r13(x: i64) -> i64 { x * 47 + 23 }", 4)
+    let _r14 = pran_adaptive_register_rule(h, 14, r"pfun r14(x: i64) -> i64 { x * 53 - 29 }", 4)
+    let _r15 = pran_adaptive_register_rule(h, 15, r"pfun r15(x: i64) -> i64 { x * 59 + 31 }", 4)
+    let _r16 = pran_adaptive_register_rule(h, 16, r"pfun r16(x: i64) -> i64 { x * 61 - 37 }", 3)
+    let _r17 = pran_adaptive_register_rule(h, 17, r"pfun r17(x: i64) -> i64 { x * 67 + 41 }", 3)
+    let _r18 = pran_adaptive_register_rule(h, 18, r"pfun r18(x: i64) -> i64 { x * 71 - 43 }", 3)
+    let _r19 = pran_adaptive_register_rule(h, 19, r"pfun r19(x: i64) -> i64 { x * 73 + 47 }", 3)
+    let _r20 = pran_adaptive_register_rule(h, 20, r"pfun r20(x: i64) -> i64 { x * 79 - 53 }", 2)
+    let _r21 = pran_adaptive_register_rule(h, 21, r"pfun r21(x: i64) -> i64 { x * 83 + 59 }", 2)
+    let _r22 = pran_adaptive_register_rule(h, 22, r"pfun r22(x: i64) -> i64 { x * 89 - 61 }", 2)
+    let _r23 = pran_adaptive_register_rule(h, 23, r"pfun r23(x: i64) -> i64 { x * 97 + 67 }", 2)
+    let _r24 = pran_adaptive_register_rule(h, 24, r"pfun r24(x: i64) -> i64 { x * 101 - 71 }", 2)
+    let _r25 = pran_adaptive_register_rule(h, 25, r"pfun r25(x: i64) -> i64 { x * 103 + 73 }", 2)
+    let _r26 = pran_adaptive_register_rule(h, 26, r"pfun r26(x: i64) -> i64 { x * 107 - 79 }", 1)
+    let _r27 = pran_adaptive_register_rule(h, 27, r"pfun r27(x: i64) -> i64 { x * 109 + 83 }", 1)
+    let _r28 = pran_adaptive_register_rule(h, 28, r"pfun r28(x: i64) -> i64 { x * 113 - 89 }", 1)
+    let _r29 = pran_adaptive_register_rule(h, 29, r"pfun r29(x: i64) -> i64 { x * 127 + 97 }", 1)
+    let _r30 = pran_adaptive_register_rule(h, 30, r"pfun r30(x: i64) -> i64 { x * 131 - 101 }", 1)
+    let _r31 = pran_adaptive_register_rule(h, 31, r"pfun r31(x: i64) -> i64 { x * 137 + 103 }", 1)
+}
+
+pfun zipf_rule_id(step: i64) -> i64 {
+    let b = step % 200
+    if b < 52 { 0 }
+    else if b < 82 { 1 }
+    else if b < 102 { 2 }
+    else if b < 118 { 3 }
+    else if b < 130 { 4 }
+    else if b < 140 { 5 }
+    else if b < 146 { 6 }
+    else if b < 151 { 7 }
+    else if b < 156 { 8 }
+    else if b < 160 { 9 }
+    else if b < 164 { 10 }
+    else if b < 168 { 11 }
+    else if b < 171 { 12 }
+    else if b < 174 { 13 }
+    else if b < 177 { 14 }
+    else if b < 180 { 15 }
+    else { 16 + ((step * 7) % 16) }
+}
+
+fun run_policy(label: str, policy_id: i64, cache_cap: i64, pa: i64, pb: i64, horizon_b_milli: i64) -> i64 {
+    let h = pran_adaptive_new(policy_id, cache_cap, pa, pb)
+    register_catalog(h)
+    var checksum: i64 = 0
+    let t_start = sys.clock.now_ns()
+    for step in 0..20000 {
+        let rid = zipf_rule_id(step)
+        let now_us = (step * 10000) / 20000
+        checksum += pran_adaptive_exec(h, rid, step, now_us, horizon_b_milli)
+    }
+    let elapsed_us = (sys.clock.now_ns() - t_start) / 1000
+    let compiles = pran_adaptive_stats(h, 0)
+    let evictions = pran_adaptive_stats(h, 1)
+    let jit_hits = pran_adaptive_stats(h, 2)
+    let aot_hits = pran_adaptive_stats(h, 3)
+    let post_freeze = pran_adaptive_stats(h, 4)
+    println("{label}: checksum={checksum} compiles={compiles} evictions={evictions} jit_hits={jit_hits} aot_hits={aot_hits} post_freeze={post_freeze} wall_us={elapsed_us}")
+    pran_adaptive_destroy(h)
+    checksum
+}
+
+fun main() {
+    let c_eager = run_policy("PureEager   ", 1, 6, 0, 0, 0)
+    let c_fixed = run_policy("FixedGlobalT", 2, 6, 20, 0, 0)
+    let c_alg1  = run_policy("Algorithm1  ", 3, 6, 2500, 40000, 0)
+    let c_cone  = run_policy("LightConeODE", 4, 6, 500, 10000, 10000)
+    let c_lindy = run_policy("LindyCurve  ", 5, 6, 16000, 2500, 1000)
+    if c_eager == c_fixed && c_fixed == c_alg1 && c_alg1 == c_cone && c_cone == c_lindy {
+        println("VERIFIED: all 5 adaptive policies matched bit-for-bit checksum {c_alg1}")
+    } else {
+        println("ERROR: checksum mismatch!")
+    }
+}

@@ -3,9 +3,17 @@ name = "pran"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "pran"
+path = "src/lib.rs"
+
 [[bin]]
 name = "pranc"
-path = "src/main.rs"
+path = "src/bin/pranc.rs"
+
+[[bin]]
+name = "pran"
+path = "src/bin/pran.rs"
 
 [dependencies]
 cranelift-codegen = "0.116"

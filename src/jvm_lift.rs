@@ -108,7 +108,7 @@ fn extract_zip_entry(zip: &[u8], target: &str) -> Result<Vec<u8>, String> {
         }
         let method = le16(zip, pos + 8);
         let flags = le16(zip, pos + 6);
-        let mut comp_size = le32(zip, pos + 18) as usize;
+        let comp_size = le32(zip, pos + 18) as usize;
         let name_len = le16(zip, pos + 26) as usize;
         let extra_len = le16(zip, pos + 28) as usize;
         let name_start = pos + 30;

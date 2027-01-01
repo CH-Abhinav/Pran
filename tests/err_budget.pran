@@ -1,0 +1,8 @@
+pfun(budget: 4.kb) over_budget() -> i64 {
+    var scratch = Bucket[f64](1024)
+    scratch[0] as i64
+}
+
+fun main() {
+    let _x = over_budget()
+}

@@ -1,11 +1,14 @@
-mod ast;
-mod codegen_cranelift;
-mod codegen_llvm;
-mod jvm_lift;
-mod lexer;
-mod mono;
-mod parser;
-mod sema;
+#![allow(dead_code)]
+pub mod adaptive;
+pub mod ast;
+pub mod codegen_cranelift;
+pub mod codegen_llvm;
+pub mod diag;
+pub mod jvm_lift;
+pub mod lexer;
+pub mod mono;
+pub mod parser;
+pub mod sema;
 
 use std::env;
 use std::fs;
@@ -37,6 +40,7 @@ struct Cli {
     dev: bool,
     fast_math: bool,
     is_lib: bool,
+    json: bool,
     emit: EmitKind,
     output: Option<String>,
     extra_links: Vec<String>,
@@ -45,19 +49,42 @@ struct Cli {
 
 fn parse_cli() -> Result<Cli, String> {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.len() < 2 {
+    if args.is_empty() {
         return Err(
-            "usage: pranc <build|run|check> <file.pran> [--bundle=aot|nogc|jit|jit-nogc] [--no-gc] [--dev|--release] [--fast-math] [--emit=llvm|ast] [--target=wasm|gpu|amdgpu] [--lib] [-o <path>] [--link <file.c>] [-- <args>]"
+            "usage: pran <new|test|build|run|check> [args...] [--json] [--bundle=aot|nogc|jit|jit-nogc] [--no-gc] [--dev|--release] [--fast-math] [--emit=llvm|ast] [--target=wasm|gpu|amdgpu] [--lib] [-o <path>] [--link <file.c>] [-- <args>]"
                 .to_string(),
         );
     }
     let cmd = args[0].clone();
+    if cmd == "test" {
+        return Ok(Cli {
+            cmd,
+            input: String::new(),
+            bundle: Bundle::Aot,
+            target: TargetKind::Native,
+            dev: false,
+            fast_math: false,
+            is_lib: false,
+            json: args.iter().any(|a| a == "--json"),
+            emit: EmitKind::None,
+            output: None,
+            extra_links: Vec::new(),
+            prog_args: Vec::new(),
+        });
+    }
+    if args.len() < 2 {
+        return Err(
+            "usage: pran <new|test|build|run|check> <path|name> [--json] [--bundle=aot|nogc|jit|jit-nogc] [--no-gc] [--dev|--release] [--fast-math] [--emit=llvm|ast] [--target=wasm|gpu|amdgpu] [--lib] [-o <path>] [--link <file.c>] [-- <args>]"
+                .to_string(),
+        );
+    }
     let input = args[1].clone();
     let mut bundle = Bundle::Aot;
     let mut target = TargetKind::Native;
     let mut dev = false;
     let mut fast_math = false;
     let mut is_lib = false;
+    let mut json = false;
     let mut emit = EmitKind::None;
     let mut output = None;
     let mut extra_links = Vec::new();
@@ -79,6 +106,7 @@ fn parse_cli() -> Result<Cli, String> {
             "--release" => dev = false,
             "--fast-math" | "--fastmath" => fast_math = true,
             "--lib" => is_lib = true,
+            "--json" => json = true,
             "--emit=llvm" => emit = EmitKind::Llvm,
             "--emit=ast" => emit = EmitKind::Ast,
             "--target=wasm" | "--target=wasm32" => {
@@ -128,6 +156,7 @@ fn parse_cli() -> Result<Cli, String> {
         dev,
         fast_math,
         is_lib,
+        json,
         emit,
         output,
         extra_links,
@@ -203,17 +232,154 @@ fn run_tool(bin: &str, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
+pub fn cli_main() {
     if let Err(e) = real_main() {
         eprintln!("pranc error: {}", e);
         process::exit(1);
     }
 }
 
+fn cmd_new(name: &str) -> Result<(), String> {
+    let root = Path::new(name);
+    let src_dir = root.join("src");
+    fs::create_dir_all(&src_dir)
+        .map_err(|e| format!("failed to create project directory '{}': {}", name, e))?;
+    let toml = format!(
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[build]\nbundle = \"aot\"\n",
+        root.file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("pran_app")
+    );
+    let main_pran = "// Entry point for Pran v0.1 project\n\npfun add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\nfun main() {\n    let total = add(20, 22)\n    println(\"Hello from Pran! total = {total}\")\n}\n";
+    fs::write(root.join("pran.toml"), toml)
+        .map_err(|e| format!("failed to write pran.toml: {}", e))?;
+    fs::write(src_dir.join("main.pran"), main_pran)
+        .map_err(|e| format!("failed to write src/main.pran: {}", e))?;
+    println!("Created Pran project '{}' (pran.toml, src/main.pran)", name);
+    Ok(())
+}
+
+fn check_source_to_diag(
+    file: &str,
+    src: &str,
+    no_gc: bool,
+    target_gpu: bool,
+    source_dir: &str,
+) -> Result<Vec<jvm_lift::LiftedJvmMethod>, diag::Diagnostic> {
+    let ast_prog =
+        parser::Parser::parse_str(src).map_err(|e| diag::from_error_message(&e, file, src))?;
+    let mono_prog =
+        mono::monomorphize(ast_prog).map_err(|e| diag::from_error_message(&e, file, src))?;
+    sema::check_program(
+        &mono_prog,
+        &sema::SemaOptions {
+            no_gc,
+            target_gpu,
+            source_dir: source_dir.to_string(),
+        },
+    )
+    .map_err(|e| diag::from_error_message(&e, file, src))
+}
+
+fn cmd_test(json_out: bool) -> Result<(), String> {
+    let cases: &[(&str, &str)] = &[
+        ("tests/err_alias.pran", "E0104"),
+        ("tests/err_budget.pran", "E0105"),
+        ("tests/err_checkfree.pran", "E0108"),
+        ("tests/err_escape.pran", "E0103"),
+        ("tests/err_gpu_illegal.pran", "E0109"),
+        ("tests/err_jvm_nonleaf.pran", "E0110"),
+        ("tests/err_match_arity.pran", "E0112"),
+        ("tests/err_match_nonexhaustive.pran", "E0112"),
+        ("tests/err_pub_read.pran", "E0112"),
+        ("tests/err_thread_uaf.pran", "E0111"),
+        ("tests/err_try_exit.pran", "E0112"),
+    ];
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut diags = Vec::new();
+    for &(path, expected_code) in cases {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        let src = fs::read_to_string(path).map_err(|e| format!("failed to read '{}': {}", path, e))?;
+        let source_dir = Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| ".".to_string());
+        match check_source_to_diag(path, &src, false, true, &source_dir) {
+            Ok(_) => {
+                failed += 1;
+                if !json_out {
+                    eprintln!("FAIL: {} unexpectedly passed (expected {})", path, expected_code);
+                }
+            }
+            Err(d) => {
+                if d.code == expected_code {
+                    passed += 1;
+                    if !json_out {
+                        println!("PASS [{}] {}", d.code, path);
+                    }
+                } else {
+                    failed += 1;
+                    if !json_out {
+                        eprintln!(
+                            "FAIL: {} returned {} (expected {}): {}",
+                            path, d.code, expected_code, d.message
+                        );
+                    }
+                }
+                diags.push(d);
+            }
+        }
+    }
+    if json_out {
+        println!("{}", diag::diagnostics_to_json(&diags));
+    } else {
+        println!("pran test: {} passed, {} failed", passed, failed);
+    }
+    if failed > 0 {
+        return Err(format!("{} test(s) failed", failed));
+    }
+    Ok(())
+}
+
 fn real_main() -> Result<(), String> {
     let cli = parse_cli()?;
+    if cli.cmd == "new" {
+        return cmd_new(&cli.input);
+    }
+    if cli.cmd == "test" {
+        return cmd_test(cli.json);
+    }
     let src = fs::read_to_string(&cli.input)
         .map_err(|e| format!("failed to read '{}': {}", cli.input, e))?;
+
+    let no_gc = matches!(cli.bundle, Bundle::NoGc | Bundle::JitNoGc);
+    let target_gpu = matches!(cli.target, TargetKind::Nvptx | TargetKind::Amdgpu);
+    let source_dir = Path::new(&cli.input)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".to_string());
+
+    if cli.cmd == "check" {
+        match check_source_to_diag(&cli.input, &src, no_gc, target_gpu, &source_dir) {
+            Ok(_) => {
+                if cli.json {
+                    println!("[]");
+                }
+                return Ok(());
+            }
+            Err(d) => {
+                if cli.json {
+                    println!("{}", diag::diagnostics_to_json(&[d]));
+                } else {
+                    eprint!("{}", d.render(true));
+                }
+                process::exit(1);
+            }
+        }
+    }
 
     let ast_prog = parser::Parser::parse_str(&src)?;
     if cli.emit == EmitKind::Ast {
@@ -227,24 +393,14 @@ fn real_main() -> Result<(), String> {
     }
 
     let mono_prog = mono::monomorphize(ast_prog)?;
-    let no_gc = matches!(cli.bundle, Bundle::NoGc | Bundle::JitNoGc);
-    let source_dir = Path::new(&cli.input)
-        .parent()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| ".".to_string());
-
     let lifted_jvm = sema::check_program(
         &mono_prog,
         &sema::SemaOptions {
             no_gc,
-            target_gpu: matches!(cli.target, TargetKind::Nvptx | TargetKind::Amdgpu),
+            target_gpu,
             source_dir,
         },
     )?;
-
-    if cli.cmd == "check" {
-        return Ok(());
-    }
 
     let runtime_c = find_runtime_c();
 
@@ -606,5 +762,106 @@ mod tests {
             })
             .sum();
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn test_check_json_all_err_files() {
+        let cases: &[(&str, &str)] = &[
+            ("tests/err_alias.pran", "E0104"),
+            ("tests/err_budget.pran", "E0105"),
+            ("tests/err_checkfree.pran", "E0108"),
+            ("tests/err_escape.pran", "E0103"),
+            ("tests/err_gpu_illegal.pran", "E0109"),
+            ("tests/err_jvm_nonleaf.pran", "E0110"),
+            ("tests/err_match_arity.pran", "E0112"),
+            ("tests/err_match_nonexhaustive.pran", "E0112"),
+            ("tests/err_pub_read.pran", "E0112"),
+            ("tests/err_thread_uaf.pran", "E0111"),
+            ("tests/err_try_exit.pran", "E0112"),
+        ];
+        for &(path, expected_code) in cases {
+            let src = fs::read_to_string(path).unwrap();
+            let dir = Path::new(path).parent().unwrap().to_string_lossy().to_string();
+            let err = check_source_to_diag(path, &src, false, true, &dir)
+                .expect_err(&format!("expected {} for {}", expected_code, path));
+            assert_eq!(err.code, expected_code, "wrong code for {}: {}", path, err.message);
+            assert!(!err.why.is_empty(), "empty why for {}", path);
+            assert!(!err.fix.is_empty(), "empty fix for {}", path);
+            let json = diag::diagnostics_to_json(&[err]);
+            assert!(json.starts_with('[') && json.ends_with(']'));
+            assert!(json.contains(&format!("\"code\":\"{}\"", expected_code)));
+            assert!(json.contains("\"severity\":\"error\""));
+            assert!(json.contains("\"why\":\""));
+            assert!(json.contains("\"fix\":\""));
+        }
+    }
+
+    #[test]
+    fn test_adaptive_runtime_live_cranelift_e2e() {
+        let rules = [
+            (0i64, "pfun r0(x: i64) -> i64 { x * 3 + 7 }", 12i64),
+            (1, "pfun r1(x: i64) -> i64 { x * 5 - 3 }", 10),
+            (2, "pfun r2(x: i64) -> i64 { x * 7 + 11 }", 8),
+            (3, "pfun r3(x: i64) -> i64 { x * 11 - 5 }", 6),
+            (4, "pfun r4(x: i64) -> i64 { x * 13 + 19 }", 4),
+            (5, "pfun r5(x: i64) -> i64 { x * 17 + 1 }", 2),
+        ];
+        let policies = [
+            ("PureEager", 1i64, 3usize, 0i64, 0i64, 0i64),
+            ("FixedGlobalT", 2, 3, 25, 0, 0),
+            ("Algorithm1", 3, 3, 2500, 40000, 0),
+            ("LightConeODE", 4, 3, 500, 10000, 10000),
+            ("LindyCurve", 5, 3, 16000, 2500, 1000),
+        ];
+
+        let mut ref_checksum: Option<i64> = None;
+        for (name, pid, cap, pa, pb, hb) in policies {
+            let mut rt = codegen_cranelift::AdaptiveRuntime::new(pid, cap, pa, pb);
+            // Promise Gate must reject GC fun
+            assert!(!rt.register_rule(99, "fun bad(x: i64) -> i64 { let _p = std.gc.alloc(8) x }", 1));
+            for &(rid, src, wu) in &rules {
+                assert!(rt.register_rule(rid, src, wu), "failed to register rule {} for {}", rid, name);
+            }
+            let mut sum = 0i64;
+            for step in 0..1200i64 {
+                let b = step % 20;
+                let rid = if b < 8 {
+                    0
+                } else if b < 13 {
+                    1
+                } else if b < 16 {
+                    2
+                } else if b < 18 {
+                    3
+                } else if b == 18 {
+                    4
+                } else {
+                    5
+                };
+                let now_us = (step * 10_000) / 1200;
+                sum += rt.exec(rid, step, now_us, hb);
+            }
+            if let Some(expected) = ref_checksum {
+                assert_eq!(sum, expected, "checksum mismatch for policy {}", name);
+            } else {
+                ref_checksum = Some(sum);
+            }
+            assert!(rt.compiles > 0, "expected compiles > 0 for {}", name);
+            assert!(rt.jit_hits > 0, "expected jit_hits > 0 for {}", name);
+            if name == "LightConeODE" {
+                assert_eq!(rt.post_freeze_compiles, 0, "LightConeODE must have 0 post-freeze compiles");
+            }
+            println!(
+                "  {:<13} checksum={} compiles={} evictions={} jit_hits={} aot_hits={} post_freeze={} skew_milli={}",
+                name,
+                sum,
+                rt.compiles,
+                rt.evictions,
+                rt.jit_hits,
+                rt.aot_hits,
+                rt.post_freeze_compiles,
+                rt.stat(5)
+            );
+        }
     }
 }
