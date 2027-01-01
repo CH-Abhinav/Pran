@@ -1,0 +1,82 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Pran",
+  "scopeName": "source.pran",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#attributes" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#functions" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.pran", "match": "//.*$" },
+        { "name": "comment.block.pran", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "name": "entity.other.attribute-name.pran",
+          "match": "@(checkfree|fastmath|fast_math|replay|gpu|inline|wasm|export_c)\\b"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        { "name": "string.quoted.raw.pran", "begin": "r\"", "end": "\"" },
+        {
+          "name": "string.quoted.double.pran",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.pran", "match": "\\\\." },
+            { "name": "meta.interpolation.pran", "match": "\\{[^}]+\\}" }
+          ]
+        },
+        { "name": "string.quoted.single.pran", "match": "'(\\\\.|[^'])'" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.pran",
+          "match": "\\b(if|else|match|loop|for|const|while|return|break|continue|defer|in)\\b"
+        },
+        {
+          "name": "keyword.declaration.pran",
+          "match": "\\b(fun|pfun|let|var|struct|soa|enum|impl|use|pub|extern|guarantee|contract|emit|leftover|mut|as|io|budget|true|false)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.pran",
+          "match": "\\b(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|isize|usize|f32|f64|bool|char|byte|str|void|ptr|Self)\\b"
+        },
+        {
+          "name": "support.type.container.pran",
+          "match": "\\b(Slice|Slab|Bucket|Option|Result|leftover|String|Vec|Map)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.pran", "match": "\\b0x[0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.size.pran", "match": "\\b[0-9_]+\\.(b|kb|mb|gb)\\b" },
+        { "name": "constant.numeric.float.pran", "match": "\\b[0-9][0-9_]*\\.[0-9_]+\\b" },
+        { "name": "constant.numeric.integer.pran", "match": "\\b[0-9][0-9_]*\\b" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        { "name": "entity.name.function.pran", "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()" }
+      ]
+    }
+  }
+}

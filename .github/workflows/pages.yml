@@ -1,0 +1,40 @@
+name: GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install LLVM & LLD for WASM target
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm lld gcc
+      - name: Build pran and compile web/particles.wasm
+        run: |
+          cargo build --release --bin pran
+          ./target/release/pran build examples/wasm_particles.pran --target=wasm -o web/particles.wasm
+          ls -la web/particles.wasm
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4

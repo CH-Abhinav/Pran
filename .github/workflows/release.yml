@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install system toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm lld gcc default-jdk-headless binutils
+      - name: Test and build release binaries
+        run: |
+          cargo test --release
+          cargo build --release --bins
+      - name: Package linux tarball
+        run: |
+          mkdir -p dist
+          tar -czf dist/pran-linux-x86_64.tar.gz -C target/release pran pranc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pran-linux-x86_64
+          path: dist/pran-linux-x86_64.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test and build release binaries
+        run: |
+          cargo test --release
+          cargo build --release --bins
+      - name: Package windows zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path target\release\pran.exe, target\release\pranc.exe -DestinationPath dist\pran-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pran-windows-x86_64
+          path: dist/pran-windows-x86_64.zip
+
+  publish:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd artifacts
+          sha256sum pran-linux-x86_64.tar.gz pran-windows-x86_64.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/pran-linux-x86_64.tar.gz
+            artifacts/pran-windows-x86_64.zip
+            artifacts/SHA256SUMS.txt

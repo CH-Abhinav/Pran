@@ -1,0 +1,40 @@
+{
+  "name": "pran-lang",
+  "displayName": "Pran Language",
+  "description": "Syntax highlighting and live LSP diagnostics (E0101–E0112) for the Pran v0.1 two-tier systems language.",
+  "version": "0.1.0",
+  "publisher": "pran-lang",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:pran"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "pran",
+        "aliases": ["Pran", "pran"],
+        "extensions": [".pran"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "pran",
+        "scopeName": "source.pran",
+        "path": "./syntaxes/pran.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Pran",
+      "properties": {
+        "pran.lsp.path": {
+          "type": "string",
+          "default": "pran",
+          "description": "Path to the pran binary (launched as `<path> lsp`)."
+        }
+      }
+    }
+  }
+}

@@ -1,33 +1,71 @@
-# Pran (`pran-lang`)
+# Pran (`v0.1.0`)
 
-Pran is a two-tier systems programming language combining ergonomic GC-managed control-plane code (`fun`) with deterministic, zero-GC data-plane code (`pfun`) inside a single binary, type system, and zero-FFI address space.
+Pran is a small, experimental two-tier systems language that combines ergonomic GC-managed control-plane code (`fun`, 2-generation GC) with compile-time-verified zero-GC data-plane code (`pfun`, `Bucket[T]`/`Slab[T]` + LLVM `noalias`) inside one binary and zero-FFI address space. Its JIT tiering engine implements the *Universal AOT–JIT Hybrid Partition Law* and *Laws of Causal Specialization* (`src/adaptive.rs`) to avoid cold-tail compilation thrash automatically.
 
-## Key Features
+## Quick Start
 
-- **0 ns `pfun` Compile-Time Memory Filter:** Pure `pfun` leaves inline directly into `fun` with zero detach/reattach fences. Bump-arena `mark`/`reset` is emitted only when a `pfun` allocates into `Bucket[T]` or calls `checkpoint()`/`rollback()`.
-- **GC-Owned Opaque Buckets & `--bundle=nogc`:** Thread-local 64-byte-aligned bump arenas registered as untraced opaque regions (`PRAN_GC_FLAG_BUCKET`) in Hybrid GC mode, or compiled bare-metal with `-DPRAN_NO_GC`.
-- **Deque-Backed Generational Pool (`PranDequePool`):** FIFO-reused contiguous slot arena with 32-bit per-slot generation counters (`(gen << 32) | idx`) catching use-after-free and double-free deterministically.
-- **Cross-Thread Linear Ownership Safety:** Compile-time linear move tracking on `pran_thread_spawn_owned(worker_fn, handle)` paired with cache-line-padded SPSC `PranChannel`.
-- **Dual Backends:**
-  - Direct **LLVM IR AOT** (`--bundle=aot`, `--bundle=nogc`, `--target=wasm`, `--target=gpu` NVPTX64 `sm_80`, `--target=amdgpu` `gfx1100`, `--lib` `.so` + C `.h`).
-  - **Cranelift 0.116 Small JIT** (`--bundle=jit`, `--bundle=jit-nogc`) with in-process live `pfun` hot-rule compilation (`pran_jit_compile_rule`) and Runtime-PGO megamorphic speculative devirtualization (`pran_jit_pgo_compile_mega`).
-- **Pure-Leaf JVM Bytecode Lifting:** Direct `.class`/`.jar` bytecode verification and LLVM IR lifting into `--bundle=nogc` with zero JVM/JNI/GC symbols.
-
-## Quick Start (Linux / WSL2)
+Install the prebuilt binary (Linux x86-64 / Windows x86-64):
 
 ```bash
-cargo build --release
-./target/release/pranc run examples/point_demo.pran
-./target/release/pranc build examples/nogc_cli.pran --bundle=nogc --release -o /tmp/nogc_cli
-./target/release/pranc run examples/pran_exchange.pran --bundle=jit
-bash scripts/verify_all.sh
+# Linux
+curl -fsSL https://raw.githubusercontent.com/pran-lang/pran/main/scripts/install.sh | bash
 ```
 
-## Layout
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/pran-lang/pran/main/scripts/install.ps1 | iex
+```
 
-- `src/` — Rust compiler (`pranc`): lexer, AST, parser, monomorphizer, semantic verifier, JVM bytecode lifter, LLVM IR backend, Cranelift 0.116 JIT backend.
-- `runtime/pran_rt.c` — C11 runtime (Bucket, 2-Gen GC, DequePool, Channel, Ring, SIMD reductions, Replay, HTTP/1.1 telemetry server).
-- `examples/` — Pran-only feature and architecture demos.
-- `benchmarks/` — Pran-only compute benchmarks (`world_sim`, `matmul_512`, `dijkstra_200k`).
-- `tests/` — Compile-time negative tests (`err_*.pran`) and `@replay` runtime crash test.
-- `docs/PRAN_V01_SPEC.md` — Language specification summary.
+Or build from source (`cargo build --release`) and try the CLI (`pran` and `pranc` are aliases):
+
+```bash
+pran new my_app                                       # Scaffold pran.toml + src/main.pran
+pran check tests/err_alias.pran --json                # Structured diagnostics for editors/AI agents
+pran test                                             # Run built-in negative soundness tests (E0101–E0112)
+pran run examples/adaptive_laws_jit.pran --bundle=jit # Live Cranelift JIT adaptive-law benchmark
+pran build examples/pjson.pran --bundle=nogc --release -o /tmp/pjson
+pran fmt examples/pjson.pran --check                  # Canonical idempotent formatter
+pran serve web --port=8000                            # Built-in server for the 984 B WASM particle demo
+```
+
+> `pran` embeds `runtime/pran_rt.c` inside the binary and caches compiled runtime objects under `~/.cache/pran/rt/` (`%LOCALAPPDATA%\pran\cache\rt\` on Windows), so `pran build` / `pran run` work from any directory.
+
+## Verified Numbers (`WSL2`, `repro_benchmarks.sh`)
+
+| Benchmark / Artifact | Measured Result | Notes |
+| :--- | :--- | :--- |
+| **`web/particles.wasm`** | **`984 bytes`** | Standalone `@wasm` 50,000-particle physics kernel ([live demo](web/index.html)) |
+| **`pjson` (`--bundle=nogc`)** | **`32.4 KB` binary, `0` GC symbols** | `500,000` JSONL rows (`21.18 MB`), exact parity `matched=250000 notional=4075500000` |
+| `pjson` scan / e2e | `29 ms` (`730.3 MB/s`) / `60.4 ms` (`350.5 MB/s`), `23.5 MB` RSS | `25.6×` faster than Python 3 `json` (`1548.8 ms`, `64.8 MB` RSS); `38.6×` faster than streaming `jq` (`2334.5 ms`) |
+| **Adaptive Laws (`K=32, cap=6, M=20,000`)** | `PureEager`: `3105` compiles, `3099` evictions, `382.1 ms` | Unconditional eager thrashing baseline |
+| | `FixedGlobalT`: `2753` compiles, `2747` evictions, `256.1 ms` | Global count threshold baseline |
+| | `Algorithm1`: **`6` compiles, `0` evictions, `7.6 ms`** | `50.4×` faster than `PureEager` (`6.9 ms` in `verify_all.sh`) |
+| | `LightConeODE`: **`6` compiles, `0` evictions, `post_freeze=0`, `5.7 ms`** | Strict Event-Horizon Freeze (Theorem L1) |
+| | `LindyCurve`: **`6` compiles, `0` evictions, `5.7 ms`** | `s`-independent arrival-age curve (Theorem D3) |
+| **Full Suite (`scripts/verify_all.sh`)** | **`PASS=40 FAIL=0`**, `17/17` Rust tests, `0` warnings | Includes WASM, `--lib`, NVPTX64 PTX, AMDGPU GCN, JVM pure-leaf lift, 11 `err_*.pran` checks |
+
+*Fairness note on `pjson`:* `pjson` is a zero-copy, schema-specialized integer byte scanner for `{"side","price","qty"}` JSONL lines. Streaming `jq` (`jq -n 'reduce inputs ...'`) and Python's `json` module are general-purpose RFC 8259 parsers supporting arbitrary Unicode escapes and dynamic objects.
+
+## Reproduce Everything in ~60 Seconds
+
+```bash
+bash scripts/repro_benchmarks.sh
+```
+
+## What Works in v0.1 vs. What's Still Alpha
+
+| Area | Works in v0.1 | Still Alpha / Roadmap |
+| :--- | :--- | :--- |
+| **Two-tier soundness** | `fun` / `pfun` / `pfun(io)` / `pfun(budget: ...)`, `E0101`–`E0112`, `@checkfree`, Rule 4 `mut` aliasing, Bucket escape, linear thread moves | Deeper inter-procedural effect inference & full lifetime elision |
+| **Backends** | Linux/WSL2 LLVM AOT (`--bundle=aot|nogc`), WASM, `--lib`, NVPTX64 PTX, AMDGPU GCN, Cranelift `0.116` JIT on Linux & Windows | Native Windows LLVM/Clang AOT driver (currently requires WSL2 for AOT linking) |
+| **Adaptive JIT** | `Algorithm1`, `ShadowTaxModel`, `LightConeODE`, `LindyCurve` via C-ABI intrinsics | Automatic runtime selection wired directly to general user `fun` calls |
+| **Stdlib & Self-Hosting** | Minimal C11 runtime (`Slabs`, `Buckets`, 2-Gen GC, `DequePool`, `Channel`, file/JSON helpers) | Larger stdlib (`collections`, async networking) and `stage1` self-hosting |
+| **Tooling** | `pran fmt`, `pran lsp` (live diagnostics), `pran check --json`, `pran serve`, VS Code extension (`editors/vscode/`) | LSP hover types, go-to-definition, and DWARF `-g` debug info |
+
+## Links & Docs
+
+- **Live interactive demo:** [web/index.html](web/index.html) (50,000-particle `984 B` WASM kernel, AOT–JIT law visualizer, `pfun` diagnostic inspector)
+- **AI coding agent guide:** [SKILL.md](SKILL.md)
+- **Language spec summary:** [docs/PRAN_V01_SPEC.md](docs/PRAN_V01_SPEC.md)
+- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) & [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md)
+- **VS Code extension:** [editors/vscode/](editors/vscode/)
