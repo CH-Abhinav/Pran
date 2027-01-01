@@ -105,21 +105,28 @@ def main():
         f"speedup_vs_py={py_dt/p_dt:.1f}x"
     )
 
-    # Benchmark jq if installed
+    # Benchmark streaming jq (constant-memory reduce, NO slurp `-s`)
     jq_bin = shutil.which("jq")
     if jq_bin:
-        jq_dt, jq_out = run_with_rss(
-            [jq_bin, "-s", "map(select(.side==1)) | {matched:length, notional:(map(.price*.qty)|add)}", DATA_PATH]
+        jq_filter = (
+            "reduce inputs as $r ({matched:0, notional:0}; "
+            "if $r.side == 1 then {matched:(.matched+1), notional:(.notional + ($r.price * $r.qty))} else . end)"
         )
+        jq_dt, jq_out = run_with_rss([jq_bin, "-n", jq_filter, DATA_PATH])
         jq_obj = json.loads(jq_out)
         assert jq_obj["matched"] == p_matched and jq_obj["notional"] == p_notional
         print(
-            f"jq -s        : matched={jq_obj['matched']} notional={jq_obj['notional']} "
+            f"jq streaming : matched={jq_obj['matched']} notional={jq_obj['notional']} "
             f"e2e_ms={jq_dt*1000:.1f} ({size_mb/jq_dt:.1f} MB/s) speedup_vs_jq={jq_dt/p_dt:.1f}x"
         )
     else:
         print("jq           : not installed (skipped)")
 
+    print(
+        "NOTE (fairness): pjson is a zero-copy schema-specialized byte scanner for "
+        "{\"side\",\"price\",\"qty\"} integer JSONL; jq (streaming) and Python json are "
+        "general-purpose RFC 8259 parsers handling arbitrary Unicode escapes and dynamic objects."
+    )
     print("PARITY OK: exact matched & notional totals verified!")
 
 

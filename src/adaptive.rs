@@ -334,21 +334,37 @@ pub struct Algorithm1Controller {
     pub default_q: f64,
     pub rules: HashMap<i64, RuleCostEstimate>,
     s_hat: f64,
+    cached_lambda_star: f64,
+    cached_r_cutoff: u64,
     update_counter: u64,
 }
 
 impl Algorithm1Controller {
     pub fn new(cache_cap: usize, r_u: f64, default_omega: f64, default_q: f64) -> Self {
+        let ru = r_u.max(1.0);
+        let init_s = 1.0;
         Self {
             sketch: SpaceSavingSketch::new(SKETCH_CAPACITY, SUBSAMPLE_STRIDE),
             cache: LfuCache::new(cache_cap),
-            r_u: r_u.max(1.0),
+            r_u: ru,
             default_omega: default_omega.max(0.0),
             default_q: default_q.max(1e-6),
             rules: HashMap::new(),
-            s_hat: 1.0,
+            s_hat: init_s,
+            cached_lambda_star: lambda_asy_star(init_s, ru),
+            cached_r_cutoff: 0,
             update_counter: 0,
         }
+    }
+
+    /// Computes Theorem 3.1 Cold-Tail Stability Floor + Theorem 2.4 minimax shift
+    /// + Theorem 3.3 cost-normalized threshold using a precomputed `lambda_star`.
+    #[inline]
+    pub fn compute_threshold_cached(s_hat: f64, lam: f64, theta_k: f64, r_cutoff: u64) -> u64 {
+        let s = s_hat.max(1e-6);
+        let core = (lam * theta_k / s).floor().max(0.0) as u64;
+        let stability_floor = (1.0 / s).floor().max(0.0) as u64;
+        core.max(stability_floor).max(r_cutoff)
     }
 
     /// Computes Theorem 3.1 Cold-Tail Stability Floor + Theorem 2.4 minimax shift
@@ -357,9 +373,7 @@ impl Algorithm1Controller {
     pub fn compute_threshold(s_hat: f64, r_u: f64, theta_k: f64, r_cutoff: u64) -> u64 {
         let s = s_hat.max(1e-6);
         let lam = lambda_asy_star(s, r_u);
-        let core = (lam * theta_k / s).floor().max(0.0) as u64;
-        let stability_floor = (1.0 / s).floor().max(0.0) as u64;
-        core.max(stability_floor).max(r_cutoff)
+        Self::compute_threshold_cached(s, lam, theta_k, r_cutoff)
     }
 
     pub fn estimated_skew(&self) -> f64 {
@@ -368,6 +382,7 @@ impl Algorithm1Controller {
 
     pub fn set_skew_override(&mut self, s: f64) {
         self.s_hat = s.max(0.05);
+        self.cached_lambda_star = lambda_asy_star(self.s_hat, self.r_u);
     }
 
     pub fn theta_for(&self, rule_id: i64) -> f64 {
@@ -381,7 +396,7 @@ impl Algorithm1Controller {
     pub fn threshold_for(&self, rule_id: i64) -> u64 {
         let theta_k = self.theta_for(rule_id);
         let r_cutoff = self.sketch.rank_cutoff(self.cache.cap());
-        Self::compute_threshold(self.s_hat, self.r_u, theta_k, r_cutoff)
+        Self::compute_threshold_cached(self.s_hat, self.cached_lambda_star, theta_k, r_cutoff)
     }
 
     /// Feeds measured live compile cost and per-call speedup back into rule estimator.
@@ -403,8 +418,11 @@ impl Algorithm1Controller {
     pub fn observe_and_decide(&mut self, rule_id: i64, effective_omega_override: Option<f64>) -> bool {
         self.sketch.observe(rule_id);
         self.update_counter += 1;
-        if self.update_counter % 32 == 0 {
+        // Refresh cached (s_hat, lambda_asy*, rank_cutoff) only every 256 observations
+        if self.update_counter % 256 == 0 {
             self.s_hat = self.sketch.estimate_skew();
+            self.cached_lambda_star = lambda_asy_star(self.s_hat, self.r_u);
+            self.cached_r_cutoff = self.sketch.rank_cutoff(self.cache.cap());
         }
         let default_omega = self.default_omega;
         let default_q = self.default_q;
@@ -437,8 +455,9 @@ impl Algorithm1Controller {
             0
         };
         let theta_k = omega_hat / q_hat;
-        let r_cutoff = self.sketch.rank_cutoff(self.cache.cap()).max(victim_floor);
-        let thresh = Self::compute_threshold(self.s_hat, self.r_u, theta_k, r_cutoff);
+        let r_cutoff = self.cached_r_cutoff.max(victim_floor);
+        let thresh =
+            Self::compute_threshold_cached(self.s_hat, self.cached_lambda_star, theta_k, r_cutoff);
         count >= thresh
     }
 

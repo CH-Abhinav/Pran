@@ -174,6 +174,34 @@ fn parse_cli() -> Result<Cli, String> {
     })
 }
 
+const EMBEDDED_RUNTIME_C: &str = include_str!("../runtime/pran_rt.c");
+
+fn pran_rt_cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(local) = env::var("LOCALAPPDATA") {
+            return PathBuf::from(local).join("pran").join("cache").join("rt");
+        }
+        env::temp_dir().join("pran").join("cache").join("rt")
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(home) = env::var("HOME") {
+            return PathBuf::from(home).join(".cache").join("pran").join("rt");
+        }
+        PathBuf::from("/tmp/pran_rt_cache")
+    }
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
 fn find_runtime_c() -> PathBuf {
     let candidates = [
         PathBuf::from("runtime/pran_rt.c"),
@@ -187,25 +215,31 @@ fn find_runtime_c() -> PathBuf {
             return c;
         }
     }
-    PathBuf::from("runtime/pran_rt.c")
+    // Self-contained single-binary fallback: materialize embedded pran_rt.c once into global cache
+    let dir = pran_rt_cache_dir();
+    let _ = fs::create_dir_all(&dir);
+    let hash = fnv1a_64(EMBEDDED_RUNTIME_C.as_bytes());
+    let cached_c = dir.join(format!("pran_rt_{:016x}.c", hash));
+    if !cached_c.exists() {
+        let _ = fs::write(&cached_c, EMBEDDED_RUNTIME_C);
+    }
+    cached_c
 }
 
 fn ensure_cached_runtime_obj(runtime_c: &Path, no_gc: bool, dev: bool) -> Result<PathBuf, String> {
-    let cache_dir = PathBuf::from("/tmp/pran_rt_cache");
+    let cache_dir = pran_rt_cache_dir();
     let _ = fs::create_dir_all(&cache_dir);
+    let src_hash = fs::read(runtime_c)
+        .map(|b| fnv1a_64(&b))
+        .unwrap_or_else(|_| fnv1a_64(EMBEDDED_RUNTIME_C.as_bytes()));
     let obj_name = format!(
-        "pran_rt_{}_{}.o",
+        "pran_rt_{:016x}_{}_{}.o",
+        src_hash,
         if no_gc { "nogc" } else { "gc" },
         if dev { "dev" } else { "rel" }
     );
     let obj_path = cache_dir.join(obj_name);
-    let need_build = match (fs::metadata(&obj_path), fs::metadata(runtime_c)) {
-        (Ok(om), Ok(cm)) => match (om.modified(), cm.modified()) {
-            (Ok(ot), Ok(ct)) => ct > ot,
-            _ => true,
-        },
-        _ => true,
-    };
+    let need_build = !obj_path.exists();
     if need_build {
         let mut cmd = Command::new("gcc");
         cmd.args(["-std=c11", "-fPIC", "-c"]);
