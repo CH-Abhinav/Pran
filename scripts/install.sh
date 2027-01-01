@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${PRAN_REPO:-pran-lang/pran}"
+REPO="${PRAN_REPO:-CH-Abhinav/Pran}"
 INSTALL_DIR="${PRAN_INSTALL_DIR:-$HOME/.pran/bin}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT

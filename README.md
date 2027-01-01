@@ -8,12 +8,12 @@ Install the prebuilt binary (Linux x86-64 / Windows x86-64):
 
 ```bash
 # Linux
-curl -fsSL https://raw.githubusercontent.com/pran-lang/pran/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/CH-Abhinav/Pran/main/scripts/install.sh | bash
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/pran-lang/pran/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/CH-Abhinav/Pran/main/scripts/install.ps1 | iex
 ```
 
 Or build from source (`cargo build --release`) and try the CLI (`pran` and `pranc` are aliases):
@@ -64,7 +64,7 @@ bash scripts/repro_benchmarks.sh
 
 ## Links & Docs
 
-- **Live interactive demo:** [web/index.html](web/index.html) (50,000-particle `984 B` WASM kernel, AOT–JIT law visualizer, `pfun` diagnostic inspector)
+- **Live interactive demo:** [GitHub Pages](https://ch-abhinav.github.io/Pran/) / [web/index.html](web/index.html) (50,000-particle `984 B` WASM kernel, AOT–JIT law visualizer, `pfun` diagnostic inspector)
 - **AI coding agent guide:** [SKILL.md](SKILL.md)
 - **Language spec summary:** [docs/PRAN_V01_SPEC.md](docs/PRAN_V01_SPEC.md)
 - **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) & [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md)

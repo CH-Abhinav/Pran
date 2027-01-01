@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$Repo = if ($env:PRAN_REPO) { $env:PRAN_REPO } else { "pran-lang/pran" }
+$Repo = if ($env:PRAN_REPO) { $env:PRAN_REPO } else { "CH-Abhinav/Pran" }
 $InstallDir = if ($env:PRAN_INSTALL_DIR) { $env:PRAN_INSTALL_DIR } else { Join-Path $env:USERPROFILE ".pran\bin" }
 $TmpDir = Join-Path $env:TEMP ("pran_install_" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
