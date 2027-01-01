@@ -1,0 +1,60 @@
+// Pran @wasm particle physics kernel — compiles to < 2 KB standalone WebAssembly.
+// Build: pran build examples/wasm_particles.pran --target=wasm -o web/particles.wasm
+
+@wasm
+@export_c
+pub pfun step_particles(
+    px: ptr,
+    py: ptr,
+    vx: ptr,
+    vy: ptr,
+    n: i32,
+    dt: f32,
+    attractor_x: f32,
+    attractor_y: f32,
+    width: f32,
+    height: f32
+) -> f32 {
+    var checksum: f32 = 0.0
+    var i: i32 = 0
+    while i < n {
+        let x = mem_load_f32(px, i)
+        let y = mem_load_f32(py, i)
+        var uvx = mem_load_f32(vx, i)
+        var uvy = mem_load_f32(vy, i)
+
+        let dx = attractor_x - x
+        let dy = attractor_y - y
+        let dist2 = dx * dx + dy * dy + 2500.0
+        let inv = 8000.0 / dist2
+        uvx = (uvx + dx * inv * dt) * 0.996
+        uvy = (uvy + dy * inv * dt) * 0.996
+
+        var nx = x + uvx * dt
+        var ny = y + uvy * dt
+        if nx < 0.0 {
+            nx = 0.0
+            uvx = 0.0 - uvx * 0.85
+        }
+        if nx > width {
+            nx = width
+            uvx = 0.0 - uvx * 0.85
+        }
+        if ny < 0.0 {
+            ny = 0.0
+            uvy = 0.0 - uvy * 0.85
+        }
+        if ny > height {
+            ny = height
+            uvy = 0.0 - uvy * 0.85
+        }
+
+        mem_store_f32(px, i, nx)
+        mem_store_f32(py, i, ny)
+        mem_store_f32(vx, i, uvx)
+        mem_store_f32(vy, i, uvy)
+        checksum = checksum + nx + ny
+        i += 1
+    }
+    checksum
+}

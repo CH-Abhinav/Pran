@@ -356,6 +356,23 @@ char *pran_fs_read_to_string(const char *path) {
     return buf;
 }
 
+static int g_pran_argc = 0;
+static char **g_pran_argv = NULL;
+
+void pran_init_args(int argc, char **argv) {
+    g_pran_argc = argc;
+    g_pran_argv = argv;
+}
+
+int64_t pran_argc(void) {
+    return (int64_t)g_pran_argc;
+}
+
+const char *pran_argv(int64_t idx) {
+    if (!g_pran_argv || idx < 0 || idx >= g_pran_argc) return "";
+    return g_pran_argv[idx];
+}
+
 int64_t pran_file_size(const char *path) {
     if (!path) return -1;
     FILE *f = fopen(path, "rb");

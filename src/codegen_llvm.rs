@@ -389,6 +389,9 @@ impl LlvmCodegen {
             "declare void @pran_dev_check_readonly(ptr, ptr, i64, i64)",
             "declare void @pran_dev_check_no_alias(ptr, ptr, i64, ptr, i64)",
             "declare ptr @pran_fs_read_to_string(ptr)",
+            "declare void @pran_init_args(i32, ptr)",
+            "declare i64 @pran_argc()",
+            "declare ptr @pran_argv(i64)",
             "declare i64 @pran_file_size(ptr)",
             "declare i64 @pran_read_file_bytes(ptr, ptr, i64)",
             "declare double @pran_json_get_f64(ptr, ptr)",
@@ -719,18 +722,31 @@ impl LlvmCodegen {
             ""
         };
 
-        let mut header = format!(
-            "define {}{} @{}({}){} {{\nentry:\n",
-            cc,
-            ret_vt.llvm(),
-            f.name,
-            param_strs.join(", "),
-            if !wasm_attr.is_empty() || !inline_attr.is_empty() {
-                format!(" #{}{}", self.lbl_count, "")
-            } else {
-                String::new()
-            }
-        );
+        let mut header = if is_main && param_strs.is_empty() {
+            format!(
+                "define {}{} @main(i32 %argc, ptr %argv){} {{\nentry:\n  call void @pran_init_args(i32 %argc, ptr %argv)\n",
+                cc,
+                ret_vt.llvm(),
+                if !wasm_attr.is_empty() || !inline_attr.is_empty() {
+                    format!(" #{}{}", self.lbl_count, "")
+                } else {
+                    String::new()
+                }
+            )
+        } else {
+            format!(
+                "define {}{} @{}({}){} {{\nentry:\n",
+                cc,
+                ret_vt.llvm(),
+                f.name,
+                param_strs.join(", "),
+                if !wasm_attr.is_empty() || !inline_attr.is_empty() {
+                    format!(" #{}{}", self.lbl_count, "")
+                } else {
+                    String::new()
+                }
+            )
+        };
         let attr_idx = if !wasm_attr.is_empty() || !inline_attr.is_empty() {
             let id = self.lbl_count;
             self.lbl_count += 1;
@@ -2450,6 +2466,61 @@ impl LlvmCodegen {
             }
             "cpu_pause" | "pran_cpu_pause" => {
                 self.body_ir.push_str("  call void @pran_cpu_pause()\n");
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "sys.args.count" | "pran_argc" => {
+                let t = self.next_tmp();
+                self.body_ir
+                    .push_str(&format!("  {} = call i64 @pran_argc()\n", t));
+                return Ok((t, ValType::I64));
+            }
+            "sys.args.get" | "pran_argv" => {
+                let (idx, it) = self.emit_expr(&args[0].expr)?;
+                let i64v = self.coerce(&idx, &it, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir
+                    .push_str(&format!("  {} = call ptr @pran_argv(i64 {})\n", t, i64v));
+                return Ok((t, ValType::Ptr));
+            }
+            "std.fs.file_size" | "pran_file_size" => {
+                let (p, pt) = self.emit_expr(&args[0].expr)?;
+                let pv = self.coerce(&p, &pt, &ValType::Ptr);
+                let t = self.next_tmp();
+                self.body_ir
+                    .push_str(&format!("  {} = call i64 @pran_file_size(ptr {})\n", t, pv));
+                return Ok((t, ValType::I64));
+            }
+            "std.fs.read_bytes" | "pran_read_file_bytes" => {
+                let (p, pt) = self.emit_expr(&args[0].expr)?;
+                let (b, bt) = self.emit_expr(&args[1].expr)?;
+                let (n, nt) = self.emit_expr(&args[2].expr)?;
+                let pv = self.coerce(&p, &pt, &ValType::Ptr);
+                let bv = self.coerce(&b, &bt, &ValType::Ptr);
+                let nv = self.coerce(&n, &nt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!(
+                    "  {} = call i64 @pran_read_file_bytes(ptr {}, ptr {}, i64 {})\n",
+                    t, pv, bv, nv
+                ));
+                return Ok((t, ValType::I64));
+            }
+            "pran_slab_alloc" => {
+                let (es, est) = self.emit_expr(&args[0].expr)?;
+                let (cnt, cntt) = self.emit_expr(&args[1].expr)?;
+                let e64 = self.coerce(&es, &est, &ValType::I64);
+                let c64 = self.coerce(&cnt, &cntt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!(
+                    "  {} = call ptr @pran_slab_alloc(i64 {}, i64 {})\n",
+                    t, e64, c64
+                ));
+                return Ok((t, ValType::Ptr));
+            }
+            "pran_slab_free" => {
+                let (p, pt) = self.emit_expr(&args[0].expr)?;
+                let pv = self.coerce(&p, &pt, &ValType::Ptr);
+                self.body_ir
+                    .push_str(&format!("  call void @pran_slab_free(ptr {})\n", pv));
                 return Ok(("0".to_string(), ValType::Void));
             }
             "sys.clock.now_ns" | "pran_clock_ns" => {

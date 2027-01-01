@@ -1,0 +1,97 @@
+// pjson — Zero-GC JSONL Field Aggregator (compiles with --bundle=nogc --release)
+// Usage: pjson <path/to/data.jsonl>
+// Filters rows matching "side":1 and sums "price" * "qty" + matching row count.
+
+pfun parse_uint(buf: ptr, start: i64, limit: i64) -> i64 {
+    var pos = start
+    while pos < limit {
+        let ch = mem_load_u8(buf, pos)
+        if ch == 32 || ch == 9 || ch == 58 {
+            pos += 1
+        } else {
+            break
+        }
+    }
+    var val: i64 = 0
+    while pos < limit {
+        let d = mem_load_u8(buf, pos)
+        if d >= 48 && d <= 57 {
+            val = val * 10 + (d - 48)
+            pos += 1
+        } else {
+            break
+        }
+    }
+    val
+}
+
+pfun scan_jsonl_side1_notional(buf: ptr, total_bytes: i64, out_count: ptr) -> i64 {
+    var pos: i64 = 0
+    var total_notional: i64 = 0
+    var matched: i64 = 0
+    while pos < total_bytes {
+        var line_end = pos
+        while line_end < total_bytes {
+            if mem_load_u8(buf, line_end) == 10 {
+                break
+            }
+            line_end += 1
+        }
+        // Scan fields inside [pos, line_end) with zero heap allocation
+        var side: i64 = -1
+        var price: i64 = 0
+        var qty: i64 = 0
+        var p = pos
+        while p + 6 < line_end {
+            if mem_load_u8(buf, p) == 34 {
+                let c1 = mem_load_u8(buf, p + 1)
+                if c1 == 115 && mem_load_u8(buf, p + 2) == 105 && mem_load_u8(buf, p + 3) == 100 && mem_load_u8(buf, p + 4) == 101 && mem_load_u8(buf, p + 5) == 34 {
+                    side = parse_uint(buf, p + 6, line_end)
+                    p += 6
+                } else if c1 == 112 && mem_load_u8(buf, p + 2) == 114 && mem_load_u8(buf, p + 3) == 105 && mem_load_u8(buf, p + 4) == 99 && mem_load_u8(buf, p + 5) == 101 && mem_load_u8(buf, p + 6) == 34 {
+                    price = parse_uint(buf, p + 7, line_end)
+                    p += 7
+                } else if c1 == 113 && mem_load_u8(buf, p + 2) == 116 && mem_load_u8(buf, p + 3) == 121 && mem_load_u8(buf, p + 4) == 34 {
+                    qty = parse_uint(buf, p + 5, line_end)
+                    p += 5
+                } else {
+                    p += 1
+                }
+            } else {
+                p += 1
+            }
+        }
+        if side == 1 {
+            total_notional += price * qty
+            matched += 1
+        }
+        pos = line_end + 1
+    }
+    mem_store_i64(out_count, 0, matched)
+    total_notional
+}
+
+pfun(io) main() -> i32 {
+    if sys.args.count() < 2 {
+        println("usage: pjson <file.jsonl>")
+        return 1
+    }
+    let path = sys.args.get(1)
+    let sz = pran_file_size(path)
+    if sz <= 0 {
+        println("error: could not read file or empty file")
+        return 1
+    }
+    let buf = pran_slab_alloc(1, sz + 1)
+    let nread = pran_read_file_bytes(path, buf, sz)
+    let out_cnt = pran_slab_alloc(8, 1)
+    let t0 = sys.clock.now_ns()
+    let notional = scan_jsonl_side1_notional(buf, nread, out_cnt)
+    let elapsed_ns = sys.clock.now_ns() - t0
+    let matched = mem_load_i64(out_cnt, 0)
+    let elapsed_ms = elapsed_ns / 1000000
+    println("pjson bytes={nread} matched={matched} notional={notional} ms={elapsed_ms}")
+    pran_slab_free(out_cnt)
+    pran_slab_free(buf)
+    0
+}

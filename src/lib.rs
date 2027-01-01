@@ -4,8 +4,10 @@ pub mod ast;
 pub mod codegen_cranelift;
 pub mod codegen_llvm;
 pub mod diag;
+pub mod fmt;
 pub mod jvm_lift;
 pub mod lexer;
+pub mod lsp;
 pub mod mono;
 pub mod parser;
 pub mod sema;
@@ -56,10 +58,15 @@ fn parse_cli() -> Result<Cli, String> {
         );
     }
     let cmd = args[0].clone();
-    if cmd == "test" {
+    if cmd == "test" || cmd == "lsp" || (cmd == "serve" && args.len() < 2) {
+        let input = if cmd == "serve" {
+            "web".to_string()
+        } else {
+            String::new()
+        };
         return Ok(Cli {
             cmd,
-            input: String::new(),
+            input,
             bundle: Bundle::Aot,
             target: TargetKind::Native,
             dev: false,
@@ -107,6 +114,7 @@ fn parse_cli() -> Result<Cli, String> {
             "--fast-math" | "--fastmath" => fast_math = true,
             "--lib" => is_lib = true,
             "--json" => json = true,
+            "--check" => prog_args.push("--check".to_string()),
             "--emit=llvm" => emit = EmitKind::Llvm,
             "--emit=ast" => emit = EmitKind::Ast,
             "--target=wasm" | "--target=wasm32" => {
@@ -140,6 +148,8 @@ fn parse_cli() -> Result<Cli, String> {
             other => {
                 if let Some(o) = other.strip_prefix("-o") {
                     output = Some(o.to_string());
+                } else if other.starts_with("--port=") {
+                    prog_args.push(other.to_string());
                 } else {
                     return Err(format!("unknown flag '{}'", other));
                 }
@@ -237,6 +247,80 @@ pub fn cli_main() {
         eprintln!("pranc error: {}", e);
         process::exit(1);
     }
+}
+
+fn cmd_serve(dir: &str, port: u16) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let root = Path::new(dir)
+        .canonicalize()
+        .map_err(|e| format!("failed to open serve directory '{}': {}", dir, e))?;
+    let addr = format!("127.0.0.1:{}", port);
+    let listener = TcpListener::bind(&addr)
+        .map_err(|e| format!("failed to bind {}: {}", addr, e))?;
+    println!("pran serve: http://{} -> {}", addr, root.display());
+
+    for stream in listener.incoming() {
+        let mut stream = match stream {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let mut buf = [0u8; 4096];
+        let n = match stream.read(&mut buf) {
+            Ok(n) if n > 0 => n,
+            _ => continue,
+        };
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let req_path = req
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .unwrap_or("/")
+            .split('?')
+            .next()
+            .unwrap_or("/");
+        let rel = if req_path == "/" {
+            "index.html"
+        } else {
+            req_path.trim_start_matches('/')
+        };
+        if rel.contains("..") {
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\n\r\nForbidden");
+            continue;
+        }
+        let target = root.join(rel);
+        let Ok(canon) = target.canonicalize() else {
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot Found");
+            continue;
+        };
+        if !canon.starts_with(&root) || !canon.is_file() {
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot Found");
+            continue;
+        }
+        let Ok(body) = fs::read(&canon) else {
+            let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 5\r\n\r\nError");
+            continue;
+        };
+        let ctype = match canon.extension().and_then(|e| e.to_str()).unwrap_or("") {
+            "html" | "htm" => "text/html; charset=utf-8",
+            "wasm" => "application/wasm",
+            "js" => "application/javascript; charset=utf-8",
+            "css" => "text/css; charset=utf-8",
+            "json" => "application/json",
+            "svg" => "image/svg+xml",
+            "png" => "image/png",
+            _ => "application/octet-stream",
+        };
+        let hdr = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            ctype,
+            body.len()
+        );
+        let _ = stream.write_all(hdr.as_bytes());
+        let _ = stream.write_all(&body);
+    }
+    Ok(())
 }
 
 fn cmd_new(name: &str) -> Result<(), String> {
@@ -351,6 +435,33 @@ fn real_main() -> Result<(), String> {
     }
     if cli.cmd == "test" {
         return cmd_test(cli.json);
+    }
+    if cli.cmd == "lsp" {
+        return lsp::run_stdio_server();
+    }
+    if cli.cmd == "serve" {
+        let port: u16 = cli
+            .prog_args
+            .iter()
+            .find_map(|a| a.strip_prefix("--port="))
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(8000);
+        return cmd_serve(&cli.input, port);
+    }
+    if cli.cmd == "fmt" {
+        let src = fs::read_to_string(&cli.input)
+            .map_err(|e| format!("failed to read '{}': {}", cli.input, e))?;
+        let formatted = fmt::format_source(&src);
+        let check_only = cli.prog_args.iter().any(|a| a == "--check");
+        if check_only {
+            if src.replace("\r\n", "\n") != formatted {
+                return Err(format!("'{}' is not canonically formatted (run 'pran fmt {}')", cli.input, cli.input));
+            }
+            return Ok(());
+        }
+        fs::write(&cli.input, formatted)
+            .map_err(|e| format!("failed to write '{}': {}", cli.input, e))?;
+        return Ok(());
     }
     let src = fs::read_to_string(&cli.input)
         .map_err(|e| format!("failed to read '{}': {}", cli.input, e))?;
