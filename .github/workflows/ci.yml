@@ -41,6 +41,11 @@ jobs:
       - name: Build pran & pranc (release)
         run: cargo build --release
 
+      - name: Build FastMath.jar fixture
+        run: |
+          javac examples/FastMath.java
+          jar cf examples/FastMath.jar -C examples FastMath.class
+
       - name: Run Rust compiler unit tests
         run: cargo test --release
 

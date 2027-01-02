@@ -420,6 +420,9 @@ fn cmd_test(json_out: bool) -> Result<(), String> {
         if !Path::new(path).exists() {
             continue;
         }
+        if path == "tests/err_jvm_nonleaf.pran" && !Path::new("examples/FastMath.jar").exists() {
+            continue;
+        }
         let src = fs::read_to_string(path).map_err(|e| format!("failed to read '{}': {}", path, e))?;
         let source_dir = Path::new(path)
             .parent()
@@ -925,6 +928,9 @@ mod tests {
             ("tests/err_try_exit.pran", "E0112"),
         ];
         for &(path, expected_code) in cases {
+            if path == "tests/err_jvm_nonleaf.pran" && !Path::new("examples/FastMath.jar").exists() {
+                continue;
+            }
             let src = fs::read_to_string(path).unwrap();
             let dir = Path::new(path).parent().unwrap().to_string_lossy().to_string();
             let err = check_source_to_diag(path, &src, false, true, &dir)

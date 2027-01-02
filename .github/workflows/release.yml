@@ -20,6 +20,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends llvm lld gcc default-jdk-headless binutils
       - name: Test and build release binaries
         run: |
+          javac examples/FastMath.java
+          jar cf examples/FastMath.jar -C examples FastMath.class
           cargo test --release
           cargo build --release --bins
       - name: Package linux tarball
@@ -38,9 +40,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test and build release binaries
+        shell: pwsh
         run: |
           cargo test --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package windows zip
         shell: pwsh
         run: |
