@@ -10,6 +10,7 @@ Tags supported:
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -22,12 +23,15 @@ FENCE_RE = re.compile(r"```(pran[^\n]*)\r?\n(.*?)```", re.DOTALL)
 
 
 def find_pran_bin() -> str:
-    for candidate in (
-        ROOT / "target" / "release" / "pran.exe",
-        ROOT / "target" / "release" / "pran",
-        ROOT / "target" / "debug" / "pran.exe",
-        ROOT / "target" / "debug" / "pran",
-    ):
+    env_bin = os.environ.get("PRAN_BIN")
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    candidates = (
+        (ROOT / "target" / "release" / "pran.exe", ROOT / "target" / "debug" / "pran.exe")
+        if os.name == "nt"
+        else (ROOT / "target" / "release" / "pran", ROOT / "target" / "debug" / "pran")
+    )
+    for candidate in candidates:
         if candidate.is_file():
             return str(candidate)
     found = shutil.which("pran")

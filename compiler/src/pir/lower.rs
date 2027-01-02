@@ -214,6 +214,7 @@ fn canonical_builtin(name: &str) -> &str {
         "bucket.rollback" | "rollback" => "pran_bucket_reset",
         "bucket.used_bytes" => "pran_bucket_used_bytes",
         "free_bytes" => "pran_free_aligned",
+        "cpu_pause" => "pran_cpu_pause",
         other => other,
     }
 }
@@ -1495,12 +1496,15 @@ impl<'a> FnLoweringCtx<'a> {
             }
         }
 
-        // 8. Static / module call: `VecI64.with_cap(16)` -> `VecI64__with_cap(16)`
+        // 8. Static / module call: `VecI64.with_cap(16)` -> `VecI64__with_cap(16)` or JVM `FastMath.fib` -> `FastMath_fib`
         let dotted_mangled = name.replace('.', "__");
+        let single_mangled = name.replace('.', "_");
         let resolved_name = if self.fn_sigs.contains_key(&name) {
             name.clone()
         } else if self.fn_sigs.contains_key(&dotted_mangled) {
             dotted_mangled
+        } else if self.fn_sigs.contains_key(&single_mangled) {
+            single_mangled
         } else {
             canonical_builtin(&name).to_string()
         };

@@ -277,6 +277,15 @@ fn gc_native_decls() -> Vec<&'static str> {
     ]
 }
 
+fn emit_alloca(entry_ir: &mut String, is_amdgpu: bool, name: &str, ty_spec: &str) {
+    if is_amdgpu {
+        let _ = writeln!(entry_ir, "  {}_a = alloca {}, align 8, addrspace(5)", name, ty_spec);
+        let _ = writeln!(entry_ir, "  {} = addrspacecast ptr addrspace(5) {}_a to ptr", name, name);
+    } else {
+        let _ = writeln!(entry_ir, "  {} = alloca {}, align 8", name, ty_spec);
+    }
+}
+
 /// Emits complete LLVM IR (and optional C header for `--lib`) directly from a
 /// verified `PirModule`. Shares the exact same `PirType`, `sret`, and `mut self`
 /// aggregate ABI as the Cranelift JIT backend.
@@ -497,6 +506,7 @@ pub fn emit_llvm_from_pir(
         };
 
         // Map slot ID -> LLVM pointer name (for `mut self` aggregate params, points straight to `%p{pi}`!)
+        let is_amdgpu = opts.target == TargetKind::Amdgpu;
         let mut slot_ptr: HashMap<u32, String> = HashMap::new();
         let mut entry_ir = String::new();
         if is_main {
@@ -517,7 +527,7 @@ pub fn emit_llvm_from_pir(
             slot_ptr.insert(s.id.0, format!("%s{}", s.id.0));
             if s.ty.is_agg() {
                 let b = agg_bytes(pir, &s.ty);
-                let _ = writeln!(entry_ir, "  %s{} = alloca [{} x i8], align 8", s.id.0, b);
+                emit_alloca(&mut entry_ir, is_amdgpu, &format!("%s{}", s.id.0), &format!("[{} x i8]", b));
                 let _ = writeln!(
                     entry_ir,
                     "  call void @llvm.memset.p0.i64(ptr %s{}, i8 0, i64 {}, i1 false)",
@@ -525,7 +535,7 @@ pub fn emit_llvm_from_pir(
                 );
                 need_memset = true;
             } else {
-                let _ = writeln!(entry_ir, "  %s{} = alloca {}, align 8", s.id.0, ll_ty(&s.ty));
+                emit_alloca(&mut entry_ir, is_amdgpu, &format!("%s{}", s.id.0), ll_ty(&s.ty));
             }
         }
         for (pi, p) in f.params.iter().enumerate() {
@@ -745,7 +755,7 @@ pub fn emit_llvm_from_pir(
                     PirInst::StructInit { dst, name, fields } => {
                         let b = agg_bytes(pir, &PirType::Struct(name.clone()));
                         let t = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [{} x i8], align 8", t, b);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &t, &format!("[{} x i8]", b));
                         let _ = writeln!(
                             body_ir,
                             "  call void @llvm.memset.p0.i64(ptr {}, i8 0, i64 {}, i1 false)",
@@ -884,7 +894,7 @@ pub fn emit_llvm_from_pir(
                         let nfields = pir.structs.get(struct_name).map(|s| s.fields.len()).unwrap_or(1);
                         let hdr_bytes = (nfields as u64) * 8 + 8;
                         let hdr = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [{} x i8], align 8", hdr, hdr_bytes);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &hdr, &format!("[{} x i8]", hdr_bytes));
                         for fi in 0..nfields {
                             let fbytes = pir
                                 .structs
@@ -972,7 +982,7 @@ pub fn emit_llvm_from_pir(
                         let pc = coerce_ll(body_ir, &mut next_t, &pv, &pll, "ptr");
                         let lc = coerce_ll(body_ir, &mut next_t, &lv, &lll, "i64");
                         let t = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [16 x i8], align 8", t);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &t, "[16 x i8]");
                         let _ = writeln!(body_ir, "  store ptr {}, ptr {}", pc, t);
                         let gp = next_t();
                         let _ = writeln!(body_ir, "  {} = getelementptr i8, ptr {}, i64 8", gp, t);
@@ -1063,7 +1073,7 @@ pub fn emit_llvm_from_pir(
                         let n = elems.len().max(1);
                         let et = elem_ll_ty(elem_ty);
                         let t = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [{} x {}], align 8", t, n, et);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &t, &format!("[{} x {}]", n, et));
                         for (i, ev) in elems.iter().enumerate() {
                             let gp = next_t();
                             let (evn, ell) = get_v(ev.0, &vnames, &vlltys);
@@ -1181,7 +1191,7 @@ pub fn emit_llvm_from_pir(
                             if urty.is_agg() {
                                 let sp = next_t();
                                 let b = agg_bytes(pir, urty);
-                                let _ = writeln!(entry_ir, "  {} = alloca [{} x i8], align 8", sp, b);
+                                emit_alloca(&mut entry_ir, is_amdgpu, &sp, &format!("[{} x i8]", b));
                                 cargs.insert(0, format!("ptr {}", sp));
                                 let _ = writeln!(body_ir, "  call void @{}({})", cname, cargs.join(", "));
                                 if let Some(d) = dst {
@@ -1282,7 +1292,7 @@ pub fn emit_llvm_from_pir(
                     PirInst::EnumInit { dst, enum_name, tag, payloads } => {
                         let b = agg_bytes(pir, &PirType::Enum(enum_name.clone()));
                         let t = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [{} x i8], align 8", t, b);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &t, &format!("[{} x i8]", b));
                         let _ = writeln!(
                             body_ir,
                             "  call void @llvm.memset.p0.i64(ptr {}, i8 0, i64 {}, i1 false)",
@@ -1330,7 +1340,7 @@ pub fn emit_llvm_from_pir(
                     PirInst::OptSome { dst, inner, inner_ty } | PirInst::ResOk { dst, inner, inner_ty } => {
                         let b = 8 + agg_bytes(pir, inner_ty);
                         let t = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [{} x i8], align 8", t, b);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &t, &format!("[{} x i8]", b));
                         let _ = writeln!(
                             body_ir,
                             "  call void @llvm.memset.p0.i64(ptr {}, i8 0, i64 {}, i1 false)",
@@ -1350,7 +1360,7 @@ pub fn emit_llvm_from_pir(
                     PirInst::OptNone { dst, inner_ty } => {
                         let b = 8 + agg_bytes(pir, inner_ty);
                         let t = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [{} x i8], align 8", t, b);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &t, &format!("[{} x i8]", b));
                         let _ = writeln!(
                             body_ir,
                             "  call void @llvm.memset.p0.i64(ptr {}, i8 0, i64 {}, i1 false)",
@@ -1363,7 +1373,7 @@ pub fn emit_llvm_from_pir(
                     PirInst::ResErr { dst, err, inner_ty } => {
                         let b = 8 + agg_bytes(pir, inner_ty);
                         let t = next_t();
-                        let _ = writeln!(entry_ir, "  {} = alloca [{} x i8], align 8", t, b);
+                        emit_alloca(&mut entry_ir, is_amdgpu, &t, &format!("[{} x i8]", b));
                         let _ = writeln!(
                             body_ir,
                             "  call void @llvm.memset.p0.i64(ptr {}, i8 0, i64 {}, i1 false)",
