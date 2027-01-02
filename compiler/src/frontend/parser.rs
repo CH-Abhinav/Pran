@@ -1008,12 +1008,25 @@ impl Parser {
         }
     }
 
+    fn prev_span(&self) -> Span {
+        if self.pos > 0 {
+            self.tokens[self.pos - 1].span
+        } else {
+            self.span()
+        }
+    }
+
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_primary()?;
         loop {
+            let prev_line = self.prev_span().line;
             match self.peek_kind() {
                 TokenKind::LParen => {
                     let span = self.span();
+                    // Never treat `(` on a new line as a postfix call (e.g. after `if c { return 0 }\n(a + b) * 2`)
+                    if span.line > prev_line {
+                        break;
+                    }
                     let args = self.parse_call_args()?;
                     expr = Expr::Call {
                         callee: Box::new(expr),
@@ -1023,6 +1036,11 @@ impl Parser {
                     };
                 }
                 TokenKind::LBracket => {
+                    let span = self.span();
+                    // Never treat `[` on a new line as a postfix index or generic call
+                    if span.line > prev_line {
+                        break;
+                    }
                     if let Some(targs) = self.try_parse_type_args() {
                         let span = self.span();
                         if self.peek_kind() == &TokenKind::LParen {
@@ -1048,7 +1066,6 @@ impl Parser {
                             };
                         }
                     } else {
-                        let span = self.span();
                         self.advance(); // '['
                         let idx = self.parse_expr()?;
                         self.expect(&TokenKind::RBracket, "]")?;
@@ -1421,6 +1438,60 @@ impl Parser {
                 }
             }
             other => Err(format!("unexpected pattern token {:?}", other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cross_line_paren_and_bracket_not_postfix() {
+        let src = r#"
+pfun test_newline_paren(a: i64, b: i64) -> i64 {
+    if a == 0 { return 0 }
+    (a + b) * 2
+}
+
+pfun(io) main() {
+    let r0 = test_newline_paren(0, 7)
+    let r1 = test_newline_paren(3, 7)
+    println("r0={r0} r1={r1}")
+}
+"#;
+        let prog = Parser::parse_str(src).expect("parse should succeed");
+        let prog = crate::frontend::modules::resolve_program(prog, ".").expect("modules");
+        let mono = crate::frontend::mono::monomorphize(prog).expect("mono");
+        crate::frontend::sema::check_program(
+            &mono,
+            &crate::frontend::sema::SemaOptions {
+                no_gc: true,
+                target_gpu: false,
+                source_dir: ".".to_string(),
+            },
+        )
+        .expect("sema");
+        let pir = crate::pir::lower::lower_program(&mono, false).expect("pir lower");
+        crate::pir::verify::verify_module(&pir).expect("pir verify");
+        let encoded = crate::pir::codec::encode_pir(&pir);
+        let decoded = crate::pir::codec::decode_pir(&encoded).expect("pir decode");
+        crate::pir::verify::verify_module(&decoded).expect("decoded pir verify");
+
+        // Ensure `test_newline_paren` has NO bogus Call instruction
+        let f = decoded
+            .functions
+            .iter()
+            .find(|f| f.name == "test_newline_paren")
+            .expect("function present");
+        for b in &f.blocks {
+            for inst in &b.insts {
+                assert!(
+                    !matches!(inst, crate::pir::ir::PirInst::Call { .. }),
+                    "unexpected Call emitted for cross-line paren: {:?}",
+                    inst
+                );
+            }
         }
     }
 }

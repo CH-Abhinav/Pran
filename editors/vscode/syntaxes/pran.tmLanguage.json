@@ -61,7 +61,7 @@
         },
         {
           "name": "support.type.container.pran",
-          "match": "\\b(Slice|Slab|Bucket|Option|Result|leftover|String|Vec|Map)\\b"
+          "match": "\\b(Slice|Slab|Bucket|Option|Result|leftover|String|Vec|Map|VecI64|VecF64|VecU8|FlatMap|StrBuf|Rng|RingBuf|Pool|Mutex|Channel)\\b"
         }
       ]
     },

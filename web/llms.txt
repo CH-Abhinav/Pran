@@ -1,0 +1,30 @@
+# Pran v0.2.0 — Two-Tier Systems Programming Language
+
+> GC ergonomics on the control plane (`fun`). Verified bare-metal zero-GC buckets on the data plane (`pfun`). One strongly typed verifiable IR (`PIR` / `PRAN_PIR_V1`) feeding LLVM AOT and Cranelift JIT, governed by mathematical adaptive tiering laws.
+
+## Install (Zero Cargo, Zero GCC for JIT / check / fmt / lsp / serve / .pir)
+- Linux / macOS: `curl -fsSL https://ch-abhinav.github.io/Pran/install.sh | sh`
+- Windows PowerShell: `irm https://ch-abhinav.github.io/Pran/install.ps1 | iex`
+- Windows GUI Installer: `https://github.com/CH-Abhinav/Pran/releases/latest` (`pran-v0.2.0-x86_64-windows-setup.exe`)
+
+## Docs & AI Context
+- Full single-file AI coding context: https://ch-abhinav.github.io/Pran/llms-full.txt
+- The Pran Book (15 chapters): https://ch-abhinav.github.io/Pran/book/index.html
+- Repository & Issues: https://github.com/CH-Abhinav/Pran
+- Agent verification loop: write `.pran` -> run `pran check <file> --json` -> apply `fix` -> run `pran run <file> --bundle=jit-nogc`
+
+## Key Chapters
+- [Introduction](https://ch-abhinav.github.io/Pran/book/00_introduction.html)
+- [Getting Started & CLI](https://ch-abhinav.github.io/Pran/book/01_getting_started.html)
+- [fun and pfun: Zero-Lifetime Design](https://ch-abhinav.github.io/Pran/book/05_fun_and_pfun.html)
+- [Soundness & Error Index E0101-E0112](https://ch-abhinav.github.io/Pran/book/07_soundness_and_errors.html)
+- [Pran IR (PIR) & Bundles](https://ch-abhinav.github.io/Pran/book/08_pir_and_bundles.html)
+- [Adaptive JIT & Mathematical Laws](https://ch-abhinav.github.io/Pran/book/09_adaptive_jit_laws.html)
+- [Standard Library core.* (11 modules)](https://ch-abhinav.github.io/Pran/book/10_stdlib_core.html)
+- [Standard Library std.* (11 modules)](https://ch-abhinav.github.io/Pran/book/11_stdlib_std_and_modules.html)
+- [Benchmarks & Roadmap](https://ch-abhinav.github.io/Pran/book/14_benchmarks_and_roadmap.html)
+
+## Hard Rules (Do Not Hallucinate)
+- No `async`/`await`, no traits, no closures/lambdas, no macros, no `pran add`, no Rust lifetimes `'a`.
+- Generics use square brackets `[T]`. Escape literal `{` in normal strings as `{{`.
+- Errors use `T?` (`Option[T]`), `T ! E` (`Result[T, E]`), exhaustive `match`, and postfix `?`.

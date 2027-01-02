@@ -1,8 +1,8 @@
 {
   "name": "pran-lang",
   "displayName": "Pran Language",
-  "description": "Syntax highlighting and live LSP diagnostics (E0101–E0112) for the Pran v0.1 two-tier systems language.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting and live LSP diagnostics (E0101–E0112) for the Pran v0.2.0 two-tier systems language.",
+  "version": "0.2.0",
   "publisher": "CH-Abhinav",
   "repository": {
     "type": "git",

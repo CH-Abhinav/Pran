@@ -58,16 +58,20 @@ pub fn emit_llvm_from_pir(
 
     match opts.target {
         TargetKind::Wasm => {
+            out.push_str("target datalayout = \"e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-f128:64-n32:64-S128-ni:1:10:20\"\n");
             out.push_str("target triple = \"wasm32-unknown-unknown\"\n\n");
         }
         TargetKind::Nvptx => {
+            out.push_str("target datalayout = \"e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v32:32:32-v64:64:64-v128:128:128-n16:32:64\"\n");
             out.push_str("target triple = \"nvptx64-nvidia-cuda\"\n\n");
         }
         TargetKind::Amdgpu => {
+            out.push_str("target datalayout = \"e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-p8:128:128-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9\"\n");
             out.push_str("target triple = \"amdgcn-amd-amdhsa\"\n\n");
         }
         TargetKind::Native => {}
     }
+    let mut wasm_attr_groups: Vec<String> = Vec::new();
 
     // String globals
     for (i, s) in pir.strings.iter().enumerate() {
@@ -276,7 +280,16 @@ pub fn emit_llvm_from_pir(
         } else {
             ""
         };
-        let _ = writeln!(out, "define {}{} @{}({}) {{", fn_attr, ret_s, f.name, param_parts.join(", "));
+        let wasm_attr_ref = if opts.target == TargetKind::Wasm
+            && (f.meta.is_wasm || f.meta.is_export_c || f.meta.is_pub)
+        {
+            let idx = wasm_attr_groups.len();
+            wasm_attr_groups.push(format!("attributes #{} = {{ \"wasm-export-name\"=\"{}\" }}", idx, f.name));
+            format!(" #{}", idx)
+        } else {
+            String::new()
+        };
+        let _ = writeln!(out, "define {}{} @{}({}){} {{", fn_attr, ret_s, f.name, param_parts.join(", "), wasm_attr_ref);
 
         let mut tmp = 0u32;
         let mut next_t = || {
@@ -830,6 +843,13 @@ pub fn emit_llvm_from_pir(
         }
         out.push_str(&body_ir);
         out.push_str("}\n\n");
+    }
+
+    if !wasm_attr_groups.is_empty() {
+        for g in wasm_attr_groups {
+            let _ = writeln!(out, "{}", g);
+        }
+        out.push('\n');
     }
 
     header.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");

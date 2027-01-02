@@ -96,8 +96,11 @@ fn cast_val(
     }
     match (ft, tt) {
         // Int -> Int
-        (types::I8, types::I32) | (types::I8, types::I64) | (types::I32, types::I64) => {
+        (types::I8, types::I32) | (types::I8, types::I64) => {
             fb.ins().uextend(tt, v)
+        }
+        (types::I32, types::I64) => {
+            fb.ins().sextend(tt, v)
         }
         (types::I64, types::I32) | (types::I64, types::I8) | (types::I32, types::I8) => {
             if matches!(to, PirType::I1) {
@@ -468,10 +471,18 @@ fn compile_pir_func(
                             types::I8
                         };
                         if at != it {
-                            a = if at.bytes() < it.bytes() { fb.ins().uextend(it, a) } else { fb.ins().ireduce(it, a) };
+                            a = if at.bytes() < it.bytes() {
+                                if at == types::I8 { fb.ins().uextend(it, a) } else { fb.ins().sextend(it, a) }
+                            } else {
+                                fb.ins().ireduce(it, a)
+                            };
                         }
                         if bt != it {
-                            b = if bt.bytes() < it.bytes() { fb.ins().uextend(it, b) } else { fb.ins().ireduce(it, b) };
+                            b = if bt.bytes() < it.bytes() {
+                                if bt == types::I8 { fb.ins().uextend(it, b) } else { fb.ins().sextend(it, b) }
+                            } else {
+                                fb.ins().ireduce(it, b)
+                            };
                         }
                         match op {
                             PirBinOp::Add => fb.ins().iadd(a, b),

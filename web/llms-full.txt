@@ -1,0 +1,1859 @@
+# Pran v0.2.0 — Complete AI Coding Context (Auto-Generated)
+
+Generated directly from `book/src/*.md` and `stdlib/**/*.pran` by `scripts/build_docs.py`.
+Zero unimplemented features: no async/await, no traits, no closures, no macros, no pran add, no 'a lifetimes.
+
+## Exact Embedded Standard Library Signatures (Auto-Extracted from stdlib/)
+
+### core.* (11 modules)
+- `core.bytes`: `pfun bytes_copy(dst: ptr, src: ptr, n: i64)`; `pfun bytes_zero(dst: ptr, n: i64)`; `pfun bytes_eq(a: ptr, b: ptr, n: i64) -> i64`; `pfun bytes_find_byte(buf: ptr, start: i64, len: i64, target: i64) -> i64`; `pfun bytes_load_u32_le(buf: ptr, off: i64) -> i64`; `pfun bytes_store_u32_le(buf: ptr, off: i64, val: i64)`; `pfun bytes_load_i64_le(buf: ptr, off: i64) -> i64`; `pfun bytes_store_i64_le(buf: ptr, off: i64, val: i64)`
+- `core.hash`: `pfun mix64(x: i64) -> i64`; `pfun fnv1a_i64(key: i64) -> i64`; `pfun fnv1a_bytes(buf: ptr, len: i64) -> i64`; `pfun fnv1a_str(s: ptr) -> i64`
+- `core.json`: `pfun json_skip_ws(buf: ptr, start: i64, len: i64) -> i64`; `pfun json_find_key_value(buf: ptr, len: i64, key: ptr) -> i64`; `pfun json_scan_i64(buf: ptr, len: i64, key: ptr, fallback: i64) -> i64`
+- `core.map`: `pfun map_hash(k: i64) -> i64`; `pfun map_new(initial_cap: i64) -> ptr`; `pfun map_rehash(m: ptr, new_cap: i64)`; `pfun map_insert(m: ptr, key: i64, val: i64)`; `pfun map_find_slot(m: ptr, key: i64) -> i64`; `pfun map_get(m: ptr, key: i64) -> i64`; `pfun map_get_or(m: ptr, key: i64, fallback: i64) -> i64`; `pfun map_contains(m: ptr, key: i64) -> i64`; `pfun map_remove(m: ptr, key: i64) -> i64`; `pfun map_len(m: ptr) -> i64 { mem_load_i64(m, 4) }`; `pfun map_free(m: ptr)`; `pub struct FlatMap`; `new(cap: i64 = 16) -> FlatMap`; `pfun insert(in self, key: i64, val: i64) { map_insert(self.handle, key, val) }`; `pfun get(in self, key: i64) -> i64 { map_get(self.handle, key) }`; `pfun get_or(in self, key: i64, fallback: i64) -> i64 { map_get_or(self.handle, key, fallback) }`; `pfun contains(in self, key: i64) -> i64 { map_contains(self.handle, key) }`; `pfun remove(in self, key: i64) -> i64 { map_remove(self.handle, key) }`; `pfun len(in self) -> i64 { map_len(self.handle) }`; `pfun free(in self) { map_free(self.handle) }`
+- `core.math`: `pfun abs_i64(x: i64) -> i64`; `pfun min_i64(a: i64, b: i64) -> i64`; `pfun max_i64(a: i64, b: i64) -> i64`; `pfun clamp_i64(x: i64, lo: i64, hi: i64) -> i64`; `pfun sign_i64(x: i64) -> i64`; `pfun pow_i64(base: i64, exp: i64) -> i64`; `pfun isqrt_i64(n: i64) -> i64`; `pfun gcd_i64(a: i64, b: i64) -> i64`; `pfun lcm_i64(a: i64, b: i64) -> i64`; `pfun next_pow2_i64(x: i64) -> i64`; `pfun lerp_i64(a: i64, b: i64, t: i64, denom: i64) -> i64`; `pfun pow_f64(a: f64, b: f64) -> f64 { pran_math_pow(a, b) }`; `pfun exp_f64(x: f64) -> f64 { pran_math_exp(x) }`; `pfun log_f64(x: f64) -> f64 { pran_math_log(x) }`; `pfun floor_f64(x: f64) -> f64 { pran_math_floor(x) }`; `pfun ceil_f64(x: f64) -> f64 { pran_math_ceil(x) }`
+- `core.pool`: `pfun pool_new(capacity: i64, slot_bytes: i64) -> ptr`; `pfun pool_alloc(p: ptr) -> i64`; `pfun pool_free(p: ptr, handle: i64) -> i64`; `pfun pool_get(p: ptr, handle: i64, field_off: i64) -> i64`; `pfun pool_set(p: ptr, handle: i64, field_off: i64, val: i64) -> i64`; `pfun pool_live(p: ptr) -> i64`; `pfun pool_destroy(p: ptr)`; `pub struct Pool`; `new(capacity: i64 = 64, slot_bytes: i64 = 32) -> Pool`; `pfun alloc(in self) -> i64 { pool_alloc(self.handle) }`; `pfun free(in self, h: i64) -> i64 { pool_free(self.handle, h) }`; `pfun get(in self, h: i64, off: i64 = 0) -> i64 { pool_get(self.handle, h, off) }`; `pfun set(in self, h: i64, off: i64, val: i64) -> i64 { pool_set(self.handle, h, off, val) }`; `pfun live(in self) -> i64 { pool_live(self.handle) }`; `pfun destroy(in self) { pool_destroy(self.handle) }`
+- `core.rand`: `pfun rng_new(seed: i64) -> ptr`; `pfun rng_next(r: ptr) -> i64`; `pfun rng_range(r: ptr, bound: i64) -> i64`; `pfun rng_free(r: ptr)`; `pub struct Rng`; `new(seed: i64 = 1337) -> Rng`; `pfun next(mut self) -> i64`; `pfun range(mut self, lo: i64, hi: i64) -> i64`
+- `core.ring`: `pfun ring_new(min_cap: i64) -> ptr`; `pfun ring_push(r: ptr, val: i64) -> i64`; `pfun ring_pop(r: ptr) -> i64`; `pfun ring_len(r: ptr) -> i64`; `pfun ring_free(r: ptr)`; `pub struct RingBuf`; `new(cap: i64 = 16) -> RingBuf`; `pfun push(in self, val: i64) -> i64 { ring_push(self.handle, val) }`; `pfun pop(in self) -> i64 { ring_pop(self.handle) }`; `pfun len(in self) -> i64 { ring_len(self.handle) }`; `pfun free(in self) { ring_free(self.handle) }`
+- `core.sort`: `pfun sort_i64(arr: ptr, len: i64)`; `pfun is_sorted_i64(arr: ptr, len: i64) -> i64`; `pfun binary_search_i64(arr: ptr, len: i64, target: i64) -> i64`; `pfun reverse_i64(arr: ptr, len: i64)`
+- `core.str`: `pfun strbuf_new(initial_cap: i64) -> ptr`; `pfun strbuf_reserve(sb: ptr, extra: i64)`; `pfun strbuf_push_u8(sb: ptr, b: i64)`; `pfun strbuf_push_bytes(sb: ptr, src: ptr, n: i64)`; `pfun strbuf_push_str(sb: ptr, s: ptr)`; `pfun strbuf_push_i64(sb: ptr, val: i64)`; `pfun strbuf_len(sb: ptr) -> i64 { mem_load_i64(sb, 1) }`; `pfun strbuf_ptr(sb: ptr) -> ptr { mem_load_i64(sb, 0) }`; `pfun strbuf_clear(sb: ptr)`; `pfun strbuf_free(sb: ptr)`; `pfun str_len(s: ptr) -> i64 { pran_str_len(s) }`; `pfun str_eq(a: ptr, b: ptr) -> i64 { pran_str_eq(a, b) }`; `pfun str_starts_with(s: ptr, prefix: ptr) -> i64`; `pfun str_find_byte(s: ptr, start: i64, len: i64, target: i64) -> i64`; `pfun str_parse_i64(s: ptr, start: i64, len: i64) -> i64`; `pub struct StrBuf`; `new(cap: i64 = 64) -> StrBuf`; `pfun push_str(in self, s: ptr) { strbuf_push_str(self.handle, s) }`; `pfun push_u8(in self, b: i64) { strbuf_push_u8(self.handle, b) }`; `pfun push_i64(in self, val: i64) { strbuf_push_i64(self.handle, val) }`; `pfun len(in self) -> i64 { strbuf_len(self.handle) }`; `pfun as_str(in self) -> ptr { strbuf_ptr(self.handle) }`; `pfun clear(in self) { strbuf_clear(self.handle) }`; `pfun free(in self) { strbuf_free(self.handle) }`
+- `core.vec`: `pfun vec_i64_new(initial_cap: i64) -> ptr`; `pfun vec_i64_grow(v: ptr)`; `pfun vec_i64_push(v: ptr, val: i64)`; `pfun vec_i64_pop(v: ptr) -> i64`; `pfun vec_i64_get(v: ptr, idx: i64) -> i64`; `pfun vec_i64_set(v: ptr, idx: i64, val: i64)`; `pfun vec_i64_len(v: ptr) -> i64 { mem_load_i64(v, 1) }`; `pfun vec_i64_cap(v: ptr) -> i64 { mem_load_i64(v, 2) }`; `pfun vec_i64_data(v: ptr) -> ptr { mem_load_i64(v, 0) }`; `pfun vec_i64_clear(v: ptr) { mem_store_i64(v, 1, 0) }`; `pfun vec_i64_free(v: ptr)`; `pfun vec_u8_new(initial_cap: i64) -> ptr`; `pfun vec_u8_push(v: ptr, b: i64)`; `pfun vec_u8_get(v: ptr, idx: i64) -> i64`; `pfun vec_u8_len(v: ptr) -> i64 { mem_load_i64(v, 1) }`; `pfun vec_u8_cap(v: ptr) -> i64 { mem_load_i64(v, 2) }`; `pfun vec_u8_data(v: ptr) -> ptr { mem_load_i64(v, 0) }`; `pfun vec_u8_clear(v: ptr) { mem_store_i64(v, 1, 0) }`; `pfun vec_u8_free(v: ptr)`; `pfun vec_f64_new(initial_cap: i64) -> ptr { vec_i64_new(initial_cap) }`; `pfun vec_f64_push(v: ptr, val: i64) { vec_i64_push(v, val) }`; `pfun vec_f64_get(v: ptr, idx: i64) -> i64 { vec_i64_get(v, idx) }`; `pfun vec_f64_set(v: ptr, idx: i64, val: i64) { vec_i64_set(v, idx, val) }`; `pfun vec_f64_len(v: ptr) -> i64 { vec_i64_len(v) }`; `pfun vec_f64_cap(v: ptr) -> i64 { vec_i64_cap(v) }`; `pfun vec_f64_clear(v: ptr) { vec_i64_clear(v) }`; `pfun vec_f64_free(v: ptr) { vec_i64_free(v) }`; `pub struct VecI64`; `new(cap: i64 = 8) -> VecI64`; `pfun push(in self, val: i64) { vec_i64_push(self.handle, val) }`; `pfun pop(in self) -> i64 { vec_i64_pop(self.handle) }`; `pfun get(in self, idx: i64) -> i64 { vec_i64_get(self.handle, idx) }`; `pfun set(in self, idx: i64, val: i64) { vec_i64_set(self.handle, idx, val) }`; `pfun len(in self) -> i64 { vec_i64_len(self.handle) }`; `pfun cap(in self) -> i64 { vec_i64_cap(self.handle) }`; `pfun clear(in self) { vec_i64_clear(self.handle) }`; `pfun free(in self) { vec_i64_free(self.handle) }`; `pub struct VecF64`; `new(cap: i64 = 8) -> VecF64`; `pfun push(in self, val: f64)`; `pfun get(in self, idx: i64) -> f64`; `pfun set(in self, idx: i64, val: f64)`; `pfun len(in self) -> i64 { mem_load_i64(self.handle, 1) }`; `pfun cap(in self) -> i64 { mem_load_i64(self.handle, 2) }`; `pfun clear(in self) { mem_store_i64(self.handle, 1, 0) }`; `pfun free(in self) { vec_i64_free(self.handle) }`
+
+### std.* (11 modules)
+- `std.channel`: `pfun chan_new(capacity: i64) -> ptr { pran_chan_new(capacity) }`; `pfun chan_send(ch: ptr, val: i64) -> i64 { pran_chan_send(ch, val) }`; `pfun chan_recv(ch: ptr) -> i64 { pran_chan_recv(ch) }`; `pfun chan_try_recv(ch: ptr, out_val: ptr) -> i64 { pran_chan_try_recv(ch, out_val) }`; `pfun chan_destroy(ch: ptr) { pran_chan_destroy(ch) }`; `pub struct Channel`; `new(capacity: i64 = 64) -> Channel`; `pfun send(in self, val: i64) -> i64 { chan_send(self.handle, val) }`; `pfun recv(in self) -> i64 { chan_recv(self.handle) }`; `pfun destroy(in self) { chan_destroy(self.handle) }`
+- `std.env`: `pfun(io) args_count() -> i64 { pran_argc() }`; `pfun(io) arg(idx: i64) -> ptr { pran_argv(idx) }`; `pfun(io) env_var(key: ptr) -> ptr { pran_env_get(key) }`; `pfun(io) has_var(key: ptr) -> i64 { pran_env_has(key) }`; `pfun(io) cwd(buf: ptr, cap: i64) -> i64 { pran_env_cwd(buf, cap) }`
+- `std.fs`: `pfun(io) read_to_string(path: ptr) -> ptr { pran_fs_read_to_string(path) }`; `pfun(io) write_string(path: ptr, data: ptr, len: i64) -> i64`; `pfun(io) append_string(path: ptr, data: ptr, len: i64) -> i64`; `pfun(io) exists(path: ptr) -> i64 { pran_fs_exists(path) }`; `pfun(io) file_size(path: ptr) -> i64 { pran_file_size(path) }`; `pfun(io) remove(path: ptr) -> i64 { pran_fs_remove(path) }`; `pfun(io) mkdir(path: ptr) -> i64 { pran_fs_mkdir(path) }`
+- `std.io`: `pfun(io) eprint(s: ptr) { pran_eprint_str(s) }`; `pfun(io) eprintln(s: ptr)`; `pfun(io) flush() { pran_stdout_flush() }`; `pfun(io) read_line(buf: ptr, cap: i64) -> i64 { pran_stdin_read_line(buf, cap) }`
+- `std.log`: `pfun(io) log_info(msg: ptr)`; `pfun(io) log_warn(msg: ptr)`; `pfun(io) log_error(msg: ptr)`
+- `std.net`: `pfun(io) tcp_listen(port: i64) -> i64 { pran_net_listen(port) }`; `pfun(io) tcp_listen_blocking(port: i64) -> i64 { pran_net_listen_blocking(port) }`; `pfun(io) tcp_accept(lfd: i64) -> i64 { pran_net_accept(lfd) }`; `pfun(io) tcp_accept_blocking(lfd: i64) -> i64 { pran_net_accept_blocking(lfd) }`; `pfun(io) tcp_read(fd: i64, buf: ptr, cap: i64) -> i64 { pran_net_read(fd, buf, cap) }`; `pfun(io) tcp_write(fd: i64, buf: ptr, len: i64) -> i64 { pran_net_write(fd, buf, len) }`; `pfun(io) tcp_write_str(fd: i64, s: ptr) -> i64`; `pfun(io) tcp_close(fd: i64) { pran_net_close(fd) }`; `pfun(io) epoll_create() -> i64 { pran_net_epoll_create() }`; `pfun(io) epoll_add(epfd: i64, fd: i64) -> i64 { pran_net_epoll_add(epfd, fd) }`; `pfun(io) epoll_wait(epfd: i64, out_fds: ptr, max_ev: i64) -> i64`; `pfun(io) http_write_200(fd: i64, resp_buf: ptr, body: ptr, body_len: i64) -> i64`; `pfun(io) http_write_404(fd: i64) -> i64`
+- `std.path`: `pfun path_join(out: ptr, a: ptr, b: ptr) -> i64`; `pfun path_has_ext(p: ptr, ext: ptr) -> i64`; `pfun path_file_name_offset(p: ptr) -> i64`
+- `std.process`: `pfun(io) process_exit(code: i64) { pran_process_exit(code) }`; `pfun(io) process_exec(cmd: ptr) -> i64 { pran_process_exec(cmd) }`
+- `std.sync`: `pfun mutex_new() -> ptr { pran_mutex_new() }`; `pfun mutex_lock(m: ptr) { pran_mutex_lock(m) }`; `pfun mutex_unlock(m: ptr) { pran_mutex_unlock(m) }`; `pfun mutex_destroy(m: ptr) { pran_mutex_destroy(m) }`; `pfun atomic_load(addr: ptr) -> i64 { pran_atomic_load_acq(addr) }`; `pfun atomic_store(addr: ptr, val: i64) { pran_atomic_store_rel(addr, val) }`; `pfun atomic_fetch_add(addr: ptr, delta: i64) -> i64 { pran_atomic_fetch_add(addr, delta) }`; `pfun cpu_pause() { pran_cpu_pause() }`; `pub struct Mutex`; `new() -> Mutex`; `pfun lock(in self) { mutex_lock(self.handle) }`; `pfun unlock(in self) { mutex_unlock(self.handle) }`; `pfun destroy(in self) { mutex_destroy(self.handle) }`
+- `std.thread`: `pfun thread_spawn(fn_addr: ptr, arg: ptr) -> i64`; `pfun thread_spawn_owned(fn_addr: ptr, handle: ptr) -> i64`; `pfun thread_join(tid: i64) -> i64`
+- `std.time`: `pfun now_ns() -> i64 { pran_clock_ns() }`; `pfun now_us() -> i64 { pran_clock_ns() / 1000 }`; `pfun now_ms() -> i64 { pran_clock_ns() / 1000000 }`; `pfun elapsed_ms(start_ns: i64) -> i64 { (pran_clock_ns() - start_ns) / 1000000 }`; `pfun sleep_us(us: i64) { pran_sleep_us(us) }`; `pfun sleep_ms(ms: i64) { pran_sleep_us(ms * 1000) }`
+
+---
+
+<!-- Chapter: Introduction (00_introduction.md) -->
+
+# Introduction: Why Pran Exists
+
+Most systems programming asks you to pick a camp on line one:
+
+1. **Managed languages (Go, Java, JS, Python):** Effortless control flow, HTTP servers, CLI parsing, and configuration—paid for with tracing GC pauses, bloated RSS, and unpredictable tail latency under heavy allocation churn.
+2. **Manual / borrow-checked languages (C, C++, Zig, Rust):** Predictable bare-metal throughput and tiny memory footprints—paid for with lifetime annotations, manual memory errors, or slow compile cycles when you just want to wire up orchestration code.
+
+**Pran v0.2.0 refuses the trade-off.** It splits every program cleanly into two statically enforced tiers that live inside **one binary and one zero-FFI address space**:
+
+- **The Control Plane (`fun`):** Full access to a 2-generation copying GC, OS I/O, networking, JSON/config setup, and live Cranelift hot-rule compilation.
+- **The Data Plane (`pfun`):** Compile-time-verified zero-GC functions using $O(1)$ bump arenas (`Bucket[T]`), 64-byte-aligned slabs (`Slab[T]`), first-class Structure-of-Arrays (`soa struct`), generational object pools (`Pool`), and disjoint mutable slice aliasing (`noalias`).
+
+Calling a `pfun` from a `fun` incurs **zero runtime detach/reattach fences**. LLVM inlines pure leaves straight into callers.
+
+## Three Pillars of Pran v0.2.0
+
+| Pillar | What You Get |
+| :--- | :--- |
+| **Two-Tier Soundness, Zero Lifetimes** | No `'a` lifetime annotations and no borrow-checker fights. `Bucket[T]` non-escape (`E0103`), Rule 4 disjoint `mut` aliasing (`E0104`), `@checkfree` bounds proofs (`E0108`), and cross-thread linear ownership (`E0111`) are verified statically by `pran check`. |
+| **One Typed, Verifiable IR (`PIR`)** | Every `.pran` program lowers once into strongly typed **Pran IR (`PRAN_PIR_V1`)** with an FNV-1a integrity hash and an independent IR-level `pfun` proof verifier. Both **LLVM AOT** (native, `--bundle=nogc`, WASM, NVPTX, AMDGPU, `--lib`) and **Cranelift JIT** (`--bundle=jit`, `--bundle=jit-nogc`) consume the exact same verified IR. |
+| **Built-In Adaptive Computation Laws** | Pran ships **Algorithm 1**, **GC Shadow Tax**, the **Computational Light Cone** (with Event-Horizon Freeze $t_{\text{stop}}$), and the $s$-independent **Lindy Curve** directly inside its live Cranelift JIT runtime—achieving `0` evictions and `49×–222×` faster execution than naive eager JIT on skewed multi-tenant workloads. |
+
+## A First Taste of Pran
+
+Here is a complete, runnable zero-GC program showcasing `struct`, `impl`, default constructor arguments, real `f32`/`f64`, and the embedded `core.*` standard library:
+
+```pran
+use core.vec
+use core.map
+use core.str
+
+struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Vec2 {
+    new(x: f32, y: f32 = 0.0) -> Vec2 {
+        Vec2 { x: x, y: y }
+    }
+
+    pfun length_sq(in self) -> f32 {
+        self.x * self.x + self.y * self.y
+    }
+}
+
+pfun(io) main() {
+    let v = Vec2(3.0, 4.0)
+    let nums = VecI64()
+    nums.push(10)
+    nums.push(32)
+    let total = nums.get(0) + nums.get(1)
+    let lsq = v.length_sq()
+    println("len_sq={lsq} total={total}")
+    nums.free()
+}
+```
+
+Expected output:
+
+```text
+len_sq=25.000000 total=42
+```
+
+Notice there are no header files, no Cargo manifest, no GC pauses, and no `'a` lifetimes. Compile it to a standalone ~32 KB native binary with `--bundle=nogc`, emit a portable checksum-verified `.pir` artifact with `--emit=pir`, or execute it instantaneously via the prebuilt zero-GCC Cranelift JIT (`--bundle=jit-nogc`).
+
+## How This Book Is Organized
+
+- **Chapters 1–4** cover installation, zero-Cargo tooling, variables, types, structs, enums, generics, and `Option`/`Result` error handling.
+- **Chapters 5–9** explain Pran's core innovations: `fun` vs `pfun`, `Bucket`/`Slab`/`SoA`/`Pool`, the complete `E0101`–`E0112` error index, `PIR` / `.pir` verification, and the adaptive JIT mathematical laws.
+- **Chapters 10–13** document all **22 embedded standard library modules** (`11 core.*` + `11 std.*`), C & pure-leaf JVM bytecode lifting, WebAssembly, GPU PTX/AMDGPU emission, and `@replay` crash snapshots.
+- **Chapter 14** presents the reproducible 10-language Intel Xeon Platinum 8481C benchmark dossier (with full methodology footnotes), Torture20 parity verification, honest v0.2.0 limits, and the v0.3 roadmap.
+
+> **For AI coding agents:** Point your agent at [`https://ch-abhinav.github.io/Pran/llms-full.txt`](https://ch-abhinav.github.io/Pran/llms-full.txt) and pair code generation with `pran check <file> --json` for deterministic static verification.
+
+---
+
+
+<!-- Chapter: 1. Getting Started & Tooling (01_getting_started.md) -->
+
+# 1. Getting Started & Tooling
+
+Pran v0.2.0 ships as **standalone native binaries** (`pran` and `pranc`) paired with **precompiled C11 runtime libraries** in `lib/`. End users do **not** need Rust, Cargo, or GCC to run `pran check`, `pran fmt`, `pran lsp`, `pran serve`, `--emit=pir`, `pran run app.pir`, or Cranelift JIT execution (`--bundle=jit` / `--bundle=jit-nogc`).
+
+## System Requirements & Platform Matrix
+
+| Platform | Prebuilt Archive | JIT / `check` / `fmt` / `lsp` / `serve` / `.pir` | LLVM AOT (`--bundle=aot` / `nogc`) |
+| :--- | :--- | :--- | :--- |
+| **Linux (x86_64)** | `pran-v0.2.0-x86_64-linux.tar.gz` | Standalone (0 Cargo, 0 GCC) | Requires `opt`, `llc`, system linker |
+| **Windows (x86_64)** | `pran-v0.2.0-x86_64-windows.zip` & `pran-v0.2.0-x86_64-windows-setup.exe` | Standalone (0 Cargo, 0 GCC, 0 MinGW DLLs) | Via WSL2 / Linux LLVM *(native Windows AOT planned for v0.3)* |
+| **macOS (arm64)** | `pran-v0.2.0-arm64-macos.tar.gz` | Standalone (0 Cargo, 0 GCC) | Requires Homebrew LLVM (`opt`, `llc`) |
+
+## Installing Pran (Zero-Cargo)
+
+### Linux / macOS
+
+```bash
+curl -fsSL https://ch-abhinav.github.io/Pran/install.sh | sh
+```
+
+The installer downloads the matching release archive from GitHub Releases (`CH-Abhinav/Pran`), verifies its `SHA256SUMS.txt` digest, unpacks `bin/` and `lib/` into `~/.pran/`, and adds `~/.pran/bin` to your shell profile idempotently.
+
+### Windows (PowerShell)
+
+```powershell
+irm https://ch-abhinav.github.io/Pran/install.ps1 | iex
+```
+
+Extracts `bin\pran.exe`, `bin\pranc.exe`, and `lib\pran_rt_*.dll` / `.lib` (compiled with **zero MinGW runtime DLL dependencies**—only system `KERNEL32.dll`, `WS2_32.dll`, and UCRT) into `%LOCALAPPDATA%\Pran\` and updates your User `PATH`.
+
+### Windows GUI Installer
+
+Download `pran-v0.2.0-x86_64-windows-setup.exe` from the [GitHub Releases page](https://github.com/CH-Abhinav/Pran/releases). Built with Inno Setup, it installs per-user without admin elevation, adds `pran` to `PATH`, optionally associates `.pran` files, and cleanly removes the `PATH` entry on uninstall.
+
+Verify your installation:
+
+```bash
+pran --version
+# pran 0.2.0
+```
+
+> **Note on LLVM AOT (`--bundle=aot` / `--bundle=nogc`):** Prebuilt runtime libraries eliminate GCC compilation completely. Native AOT compilation invokes `opt`, `llc`, and a system linker (on Linux/macOS or WSL2). Without local LLVM tools installed, `pran run --bundle=jit` and `--emit=pir` work completely out of the box.
+
+## Your First Project
+
+Scaffold a new project with `pran new`:
+
+```bash
+pran new hello_pran
+cd hello_pran
+pran run src/main.pran --bundle=jit-nogc
+```
+
+`pran new` generates a clean project layout with a starter `pran.toml` and `src/main.pran`.
+
+## Complete CLI Reference
+
+Both `pran` and `pranc` invoke the unified compiler driver:
+
+| Command | Purpose |
+| :--- | :--- |
+| `pran new <name>` | Scaffold a new project directory |
+| `pran check <file.pran\|file.pir>` | Run type checking, `pfun` soundness, and PIR proof verification |
+| `pran check <file> --json` | Emit machine-readable JSON diagnostics for editors and AI agents |
+| `pran run <file.pran\|file.pir>` | Execute via selected bundle (default `--bundle=aot`; pass `--bundle=jit` or `--bundle=jit-nogc` for zero-GCC Cranelift JIT) |
+| `pran build <file.pran>` | Build native executable, shared library (`--lib`), `.pir`, `.ll`, `.wasm`, `.ptx`, or AMDGPU `.s` |
+| `pran test` | Run the built-in negative soundness suite (`tests/negative/err_*.pran`) |
+| `pran fmt <file.pran> [--check]` | Format source canonically, or verify formatting in CI with `--check` |
+| `pran lsp` | Launch the zero-dependency Language Server Protocol server over stdio |
+| `pran serve [dir] [--port=8000]` | Zero-Python static HTTP server with `application/wasm` MIME support |
+| `pran --version` / `pran --help` | Print version or CLI usage |
+
+### Common Build & Run Flags
+
+| Flag | Effect |
+| :--- | :--- |
+| `--bundle=aot\|nogc\|jit\|jit-nogc` | Select execution & runtime tier (`--no-gc` is an alias for `--bundle=nogc`) |
+| `--dev` / `--release` | Enable runtime lie-detector & poison checks (`--dev`) or release optimization (`--release`, default) |
+| `--fast-math` / `--fastmath` | Allow LLVM fast-math / FMA contraction |
+| `--emit=pir\|ir\|llvm\|ast` | Emit portable `PRAN_PIR_V1` text (`pir`/`ir`), LLVM IR (`llvm`), or AST dump (`ast`) |
+| `--target=wasm\|gpu\|amdgpu` | Cross-compile to `wasm32-unknown-unknown`, `nvptx64-nvidia-cuda`, or `amdgcn-amd-amdhsa` (implies `nogc`) |
+| `--lib` | Emit a C-ABI shared library (`.so`/`.dll`) plus a generated `.h` header |
+| `-o <path>` | Write output artifact to `<path>` |
+| `--link <file.c>` | Link an additional C source or object file (also `-c <file.c>`) |
+| `-- <args>` | Forward runtime arguments to the executed Pran program |
+
+## Developer Tooling
+
+### Formatter (`pran fmt`)
+
+```bash
+pran fmt src/main.pran           # format in place
+pran fmt src/main.pran --check   # exit non-zero if unformatted (CI check)
+```
+
+### Language Server (`pran lsp`) & VS Code Extension
+
+`pran lsp` speaks JSON-RPC over stdio with zero external dependencies, providing live `E0101`–`E0112` diagnostics as you type. The bundled extension lives in `editors/vscode/` and automatically launches `pran lsp`.
+
+### Built-In Dev Server (`pran serve`)
+
+Test WebAssembly builds and static sites with proper `Content-Type: application/wasm` headers without Python or Node:
+
+```bash
+pran serve web --port=8000
+```
+
+## Under the Hood: Prebuilt Runtime Resolution
+
+When running `--bundle=jit` or `--bundle=jit-nogc`, `pran` searches for precompiled shared runtime libraries before ever touching a C compiler:
+
+1. `<exe_dir>/../lib/` (standard installed layout: `bin/pran` + `lib/libpran_rt_*.so` or `pran_rt_*.dll`)
+2. `<exe_dir>/lib/` and `<exe_dir>/` (flat archive layout)
+3. `dist/lib/` (local contributor builds via `runtime/build_rt.sh` or `runtime/build_rt.ps1`)
+
+Only if none of those exist does it fall back to compiling the embedded `runtime/pran_rt.c` into the local user cache.
+
+---
+
+
+<!-- Chapter: 2. Language Basics (02_language_basics.md) -->
+
+# 2. Language Basics
+
+Pran's syntax is intentionally minimal and predictable: Go-style optional semicolons, `let` / `var` bindings, expression-oriented `if` / `else`, explicit numeric types, and zero hidden allocations.
+
+## Bindings: `let` and `var`
+
+- `let` declares an **immutable** binding.
+- `var` declares a **mutable** binding.
+- Type annotations are optional when inferred from the initializer, and mandatory for function parameters and struct fields.
+
+```pran
+pfun(io) main() {
+    let answer = 42
+    var count: i64 = 0
+    count += 1
+    count = count + answer
+    println("count={count}")
+}
+```
+
+Output:
+
+```text
+count=43
+```
+
+## Primitive Types
+
+| Type | Width / Representation | Example Literal |
+| :--- | :--- | :--- |
+| `i32` | Signed 32-bit integer | `10` (in typed context) |
+| `i64` | Signed 64-bit integer (default int) | `42`, `-7` |
+| `u32` | Unsigned 32-bit integer | `10` |
+| `f32` | IEEE-754 single-precision float | `3.0f32`, `1.5` (in `f32` context) |
+| `f64` | IEEE-754 double-precision float (default float) | `3.14159`, `2.25` |
+| `bool` | Boolean (`true` / `false`) | `true`, `false` |
+| `str` | UTF-8 string slice / pointer | `"hello"` |
+| `ptr` | Raw opaque pointer (used in FFI & low-level buffers) | `alloc_bytes(64)` |
+| `void` | Unit / no return value | omitted return type |
+
+Explicit numeric conversions use `as`:
+
+```pran
+pfun(io) main() {
+    let n: i64 = 7
+    let ratio: f64 = (n as f64) / 2.0
+    let truncated: i64 = ratio as i64
+    println("ratio={ratio} truncated={truncated}")
+}
+```
+
+## Strings & String Interpolation
+
+Normal double-quoted strings interpolate `{expr}` directly:
+
+```pran
+pfun(io) main() {
+    let x = 3
+    let y = 4
+    let sum = x + y
+    println("x={x} y={y} sum={sum}")
+}
+```
+
+> **Escaping `{` in strings:** Because `{` opens interpolation inside `"..."`, write `{{` for a literal left brace—for example, `"{{\"id\": 77}}"` produces `{"id": 77}`. Use raw strings (`r"..."`) when embedding Pran source code or regex-like literals without interpolation (as in `pran_adaptive_register_rule(h, 0, r"pfun r0(x: i64) -> i64 { x * 3 }", 8)`).
+
+## Operators & Short-Circuit Logic
+
+Pran supports standard arithmetic (`+`, `-`, `*`, `/`, `%`), bitwise (`&`, `|`, `^`, `<<`, `>>`), comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`), compound assignment (`+=`, `-=`), and **true short-circuit** logical operators (`&&`, `||`).
+
+Both LLVM and Cranelift lower `&&` and `||` through explicit basic blocks in Pran IR (`PIR`), so guarding a memory access or division with `if idx < len && load(idx) == 0` never evaluates the right-hand side when the left-hand side decides the result.
+
+## Control Flow
+
+### `if` / `else` as Expressions
+
+```pran
+pfun classify(x: i64) -> i64 {
+    if x < 0 {
+        -1
+    } else if x == 0 {
+        0
+    } else {
+        1
+    }
+}
+
+pfun(io) main() {
+    let a = classify(-5)
+    let b = classify(0)
+    let c = classify(9)
+    println("{a} {b} {c}")
+}
+```
+
+### Loops: `for`, `while`, and `loop`
+
+`for i in lo..hi` iterates half-open `[lo, hi)`. Both `break` and `continue` work across arbitrarily nested loops identically in AOT and JIT.
+
+```pran
+pfun sum_even_under(limit: i64) -> i64 {
+    var acc: i64 = 0
+    for i in 0..limit {
+        if (i & 1) == 1 {
+            continue
+        }
+        acc += i
+    }
+    acc
+}
+
+pfun(io) main() {
+    var k: i64 = 0
+    while k < 3 {
+        k += 1
+    }
+    let s = sum_even_under(10)
+    println("k={k} s={s}")
+}
+```
+
+### Implicit Tail Return & `return`
+
+The final expression of a block (without a trailing semicolon) is its return value. Use `return expr` for early exits.
+
+### `defer`
+
+`defer` schedules cleanup code to run in **LIFO order** when the enclosing block or function returns—including across early returns:
+
+```pran
+use core.vec
+
+pfun work() -> i64 {
+    let v = VecI64()
+    defer v.free()
+    v.push(10)
+    v.push(32)
+    v.get(0) + v.get(1)
+}
+
+pfun(io) main() {
+    let total = work()
+    println("total={total}")
+}
+```
+
+### Block-Scoped Shadowing
+
+Inner blocks may shadow an outer binding without overwriting it; once the block ends, the outer binding retains its original value.
+
+```pran
+pfun(io) main() {
+    let x = 10
+    if true {
+        let x = 99
+        println("inner={x}")
+    }
+    println("outer={x}")
+}
+```
+
+Output:
+
+```text
+inner=99
+outer=10
+```
+
+## Comments
+
+Single-line comments begin with `//`. Doc comments follow the same syntax in v0.2.0.
+
+---
+
+
+<!-- Chapter: 3. Structs, Enums & Generics (03_structs_enums_generics.md) -->
+
+# 3. Structs, Enums & Generics
+
+Pran models data with **flat value structs**, **Structure-of-Arrays (`soa struct`)** layouts, **tagged enums**, **exhaustive `match`**, **square-bracket generics `[T]`**, and **compile-time unrolled `const for`**. All of these lower through typed `PIR`, so they execute identically in LLVM AOT and Cranelift JIT.
+
+## Flat Structs & Visibility
+
+Struct fields default to private visibility unless marked `pub` (read/write anywhere) or `pub(read)` (readable anywhere, **mutable only inside `impl` blocks for that struct**).
+
+```pran
+struct Point {
+    pub(read) x: f32,
+    pub y: f32,
+}
+
+impl Point {
+    new(x: f32, y: f32 = 0.0) -> Point {
+        Point { x: x, y: y }
+    }
+
+    pfun length_sq(in self) -> f32 {
+        self.x * self.x + self.y * self.y
+    }
+
+    pfun shift_x(mut self, dx: f32) {
+        self.x = self.x + dx
+    }
+}
+
+pfun(io) main() {
+    let p1 = Point(3.0)       // uses default y = 0.0
+    var p2 = Point(3.0, 4.0)
+    p2.shift_x(1.0)
+    let l1 = p1.length_sq()
+    let l2 = p2.length_sq()
+    println("l1={l1} l2={l2} x={p2.x}")
+}
+```
+
+### Method Receivers & Inherited Mutability
+
+- `in self` borrows the receiver read-only.
+- `mut self` mutates the caller's struct slot **in place** (the caller binding must be declared `var`, not `let`).
+- `new(...) -> Self` defines the constructor invoked via `TypeName(...)` and supports **default argument values** such as `y: f32 = 0.0`.
+
+> **Under the Hood:** Pure constructors (`new(...)` containing zero GC or I/O calls) are automatically promoted to `pfun` inside `pir/lower.rs`, so `Point(3.0)`, `VecI64()`, `FlatMap()`, and `Rng(42)` work directly inside `pfun(io) main()` and `--bundle=nogc` binaries.
+
+### Try Breaking It: `pub(read)` Mutation Outside `impl`
+
+```pran,compile_fail:E0112
+struct Counter {
+    pub(read) count: i64,
+}
+
+impl Counter {
+    new(v: i64) -> Counter { Counter { count: v } }
+}
+
+fun main() {
+    var c = Counter(0)
+    c.count = 5
+}
+```
+
+Attempting to write `c.count` outside `impl Counter` fails compilation with **`E0112`**.
+
+## Tagged Enums & Exhaustive `match`
+
+Enums carry zero-cost tags plus optional tuple payloads. `match` is **verified exhaustive** at compile time (`E0112` catches missing variants or wrong tuple arity).
+
+```pran
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Unit,
+}
+
+pfun area(s: Shape) -> f64 {
+    match s {
+        Circle(r) => 3.14159265 * r * r,
+        Rect(w, h) => w * h,
+        Unit => 1.0,
+    }
+}
+
+pfun(io) main() {
+    let a = area(Shape::Rect(3.0, 4.0))
+    let b = area(Shape::Unit)
+    println("rect={a} unit={b}")
+}
+```
+
+### Try Breaking It: Non-Exhaustive `match`
+
+```pran,compile_fail:E0112
+enum Mode {
+    Fast,
+    Safe,
+}
+
+pfun code(m: Mode) -> i64 {
+    match m {
+        Fast => 1,
+    }
+}
+
+pfun(io) main() {
+    let _ = code(Mode::Fast)
+}
+```
+
+Missing `Safe` triggers **`E0112: non-exhaustive match on enum 'Mode': missing variant(s): Safe`**.
+
+## Square-Bracket Generics `[T]`
+
+Pran uses `[T]` rather than `<T>`, keeping comparisons unambiguous and parsing LL(1)-fast. Generics are **monomorphized** at compile time (`compiler/src/frontend/mono.rs`) with zero boxing or dynamic dispatch.
+
+```pran
+pfun pick_first[T](a: T, b: T) -> T {
+    let _ = b
+    a
+}
+
+pfun(io) main() {
+    let n = pick_first[i64](42, 99)
+    let x = pick_first[f64](3.5, 9.5)
+    println("n={n} x={x}")
+}
+```
+
+Built-in generic containers also use `[T]`: `Slice[T]`, `Slab[T]`, `Bucket[T]`, `Option[T]`, and `Result[T, E]`.
+
+## Compile-Time Unrolling: `const for`
+
+`const for i in 0..N` is fully unrolled during monomorphization before semantic analysis and PIR lowering—ideal for fixed-size vector kernels, SIMD-friendly dot products, or static lookup tables:
+
+```pran
+pfun dot4(a0: f64, a1: f64, a2: f64, a3: f64) -> f64 {
+    var acc: f64 = 0.0
+    const for i in 0..4 {
+        let k = (i + 1) as f64
+        acc = acc + k * (a0 + a1 + a2 + a3) * 0.25
+    }
+    acc
+}
+
+pfun(io) main() {
+    let d = dot4(1.0, 2.0, 3.0, 4.0)
+    println("dot4={d}")
+}
+```
+
+## Structure-of-Arrays: `soa struct`
+
+Prefixing a struct declaration with `soa` instructs the compiler to lay out `Slab[T]` and `Bucket[T]` storage in **contiguous column arrays** rather than interleaved records. We explore `soa struct` in depth in [Chapter 6](06_memory_and_containers.md).
+
+---
+
+
+<!-- Chapter: 4. Options, Results & Errors (04_options_and_results.md) -->
+
+# 4. Options, Results & Errors
+
+Pran has **no `null` reference** and **no exceptions**. Recoverable absence and failure are ordinary tagged values checked exhaustively by the compiler.
+
+## `Option[T]` (`T?`)
+
+Use `T?` (shorthand for `Option[T]`) when a value may be absent:
+
+- Constructors: `Some(val)` and `None`
+- Unwrap via `match` or propagate early via postfix `?`.
+
+```pran
+pfun safe_div(a: i64, b: i64) -> i64? {
+    if b == 0 {
+        return None
+    }
+    Some(a / b)
+}
+
+pfun double_div(a: i64, b: i64) -> i64? {
+    let q = safe_div(a, b)?
+    Some(q * 2)
+}
+
+pfun(io) main() {
+    let ok_val = double_div(20, 4)
+    let bad_val = double_div(20, 0)
+    match ok_val {
+        Some(v) => println("ok={v}"),
+        None => println("ok=none"),
+    }
+    match bad_val {
+        Some(v) => println("bad={v}"),
+        None => println("bad=none"),
+    }
+}
+```
+
+Output:
+
+```text
+ok=10
+bad=none
+```
+
+## `Result[T, E]` (`T ! E`)
+
+Use `T ! E` (shorthand for `Result[T, E]`) when failure carries an error code or value:
+
+- Constructors: `Ok(val)` and `Err(err)`
+- Unwrap via `match` or propagate early via postfix `?`.
+
+```pran
+pfun parse_positive(n: i64) -> i64 ! i64 {
+    if n <= 0 {
+        return Err(-1)
+    }
+    Ok(n)
+}
+
+pfun add_positives(a: i64, b: i64) -> i64 ! i64 {
+    let x = parse_positive(a)?
+    let y = parse_positive(b)?
+    Ok(x + y)
+}
+
+pfun(io) main() {
+    let r = add_positives(10, 32)
+    match r {
+        Ok(v) => println("sum={v}"),
+        Err(e) => println("err={e}"),
+    }
+}
+```
+
+Output:
+
+```text
+sum=42
+```
+
+## Exhaustiveness & Postfix `?` Rules (`E0112`)
+
+The semantic checker enforces two guarantees:
+
+1. **Exhaustive `match`:** Covering `Some` without `None`, or `Ok` without `Err`, is rejected with **`E0112`**.
+2. **Return-type compatibility for `?`:** Using postfix `?` inside a function returning a plain scalar (like `i64` or `void`) instead of `Option[T]` or `Result[T, E]` is rejected with **`E0112`**.
+
+### Try Breaking It: Postfix `?` in a Non-`Option`/`Result` Function
+
+```pran,compile_fail:E0112
+pfun maybe_num() -> i64? {
+    Some(7)
+}
+
+pfun bad() -> i64 {
+    let x = maybe_num()?
+    x
+}
+
+pfun(io) main() {
+    let _ = bad()
+}
+```
+
+Compiler error: **`E0112: try operator '?' return-type mismatch in 'bad': enclosing function returns I64, expected Option[T] or Result[T, E]`**.
+
+## Unrecoverable Traps & Crash Replay
+
+For invariant bugs (out-of-bounds indexing in non-`@checkfree` code, stale generational `Pool` handles, or `@replay` assertion failures), Pran traps deterministically instead of corrupting memory silently. See [Chapter 7](07_soundness_and_errors.md) and [Chapter 13](13_targets_wasm_gpu_replay.md).
+
+---
+
+
+<!-- Chapter: 5. fun and pfun: Zero-Lifetime Design (05_fun_and_pfun.md) -->
+
+# 5. `fun` and `pfun`: Zero-Lifetime Design
+
+The single idea that defines Pran is its **two-tier function model**: instead of forcing every function in your program through a borrow checker with `'a` lifetimes—or forcing every hot loop to tolerate a tracing garbage collector—Pran separates control plane from data plane directly in the function signature.
+
+## The Three Function Modes
+
+| Signature | GC Allowed? | OS I/O Allowed? | Primary Role |
+| :--- | :---: | :---: | :--- |
+| `fun` | Yes (2-Gen GC) | Yes | Control plane: CLI orchestration, HTTP setup, managed objects, adaptive JIT hosting |
+| `pfun(io)` | **No** | Yes | Zero-GC entry points (`main()` under `--bundle=nogc`), networking, filesystem, logging |
+| `pfun` | **No** | **No** | Pure verified data plane: physics, graph kernels, parsers, `@gpu`, `@wasm`, adaptive JIT hot rules |
+
+Optional budget modifier:
+
+- `pfun(budget: N.b | N.kb | N.mb)` enforces a **compile-time static byte cap** across all `Bucket[T](CONST_LEN)` allocations in the function body (`E0105` on overrun).
+
+## Why Calling `pfun` From `fun` Costs 0 ns
+
+In many managed languages, crossing from GC code into native/unsafe code requires a JNI transition, pin/unpin fence, or safepoint poll.
+
+In Pran, `fun` and `pfun` share **one ABI, one stack, and one address space** inside the same LLVM / Cranelift module:
+
+- Pure `pfun` functions never touch GC roots or GC allocators.
+- Calling `pfun` from `fun` is an ordinary direct function call—and under LLVM `--release`, small `pfun` leaves inline directly into their callers.
+- No detach/reattach barriers exist anywhere in the runtime.
+
+## Why Pran Needs Zero `'a` Lifetimes
+
+Borrow checkers track per-reference lifetimes because arbitrary heap pointers can outlive arbitrary stack frames. Inside `pfun`, Pran replaces general lifetime graphs with **four simple, local, decidable rules**:
+
+1. **No GC pointers enter or get allocated in `pfun`** (`E0101`).
+2. **Every `Bucket[T]` belongs to its defining `pfun`** and cannot escape via `return` or be stored into caller parameters (`E0103`).
+3. **Rule 4 Disjoint `mut` Aliasing:** No variable may be passed twice to a `pfun` when at least one parameter is `mut` (`E0104`), allowing LLVM to emit `noalias` safely.
+4. **Long-lived data uses caller-owned `Slab[T]`, flat `Vec*`/`FlatMap`/`StrBuf`, or generational `Pool`** (`uaf`/`df` trapped deterministically).
+
+```pran
+@checkfree
+pfun axpy(mut dst: Slice[f64], in src: Slice[f64], a: f64) {
+    if dst.len == src.len {
+        for i in 0..dst.len {
+            dst[i] = dst[i] + src[i] * a
+        }
+    }
+}
+
+pfun(budget: 4.kb) scratch_total(n: i64) -> i64 {
+    var tmp = Bucket[i64](256)   // 256 * 8 = 2048 B <= 4096 B
+    tmp[0] = n
+    tmp[0]
+}
+
+pfun(io) main() {
+    let total = scratch_total(42)
+    println("total={total}")
+}
+```
+
+## Try Breaking It
+
+### Calling OS I/O Inside Plain `pfun` (`E0106`)
+
+```pran,compile_fail:E0106
+pfun compute(x: i64) -> i64 {
+    println("debug {x}")
+    x + 1
+}
+
+pfun(io) main() {
+    let _ = compute(1)
+}
+```
+
+Because `println` is an I/O call, plain `pfun compute` fails with **`E0106: I/O call 'println' requires pfun(io)`**. Move logging to `fun` / `pfun(io)`, or change the signature to `pfun(io) compute(...)`.
+
+### GC `fun main()` Under `--bundle=nogc` (`E0107`)
+
+When building with `--bundle=nogc` (zero GC symbols linked in), `main()` must be declared `pfun` or `pfun(io)` rather than `fun`. Otherwise `pran check --bundle=nogc` rejects it with **`E0107`**.
+
+## Double-Checked Purity
+
+Unlike systems that check purity only on the AST, Pran enforces `pfun` rules **twice**:
+
+1. **Frontend Sema (`compiler/src/frontend/sema.rs`):** Rich caret diagnostics (`E0101`–`E0112`) with `why` and `fix` hints.
+2. **PIR Verifier (`compiler/src/pir/verify.rs`):** Independent verification directly on Pran IR—even for precompiled `.pir` files handed to `pran run app.pir` without source code!
+
+---
+
+
+<!-- Chapter: 6. Memory, Arenas & Containers (06_memory_and_containers.md) -->
+
+# 6. Memory, Arenas & Containers
+
+Instead of a single heap allocator trying to serve every workload, Pran gives you **five purpose-built memory primitives**, each matched to a distinct lifetime and access pattern:
+
+| Primitive | Allocation Cost | Lifetime | Safety Guarantee |
+| :--- | :--- | :--- | :--- |
+| **2-Gen Copying GC** (`fun` only) | Fast bump in nursery | Automatic | Tracing GC (absent in `--bundle=nogc`) |
+| **`Bucket[T]`** | $O(1)$ pointer bump | Current `pfun` frame | Non-escape (`E0103`), POD-only (`E0102`), optional `budget:` (`E0105`) |
+| **`Slab[T]`** | 64-byte-aligned block | Caller-owned | POD-only (`E0102`), SIMD-friendly alignment |
+| **`soa struct`** | Column-major `Slab` | Caller-owned | Contiguous column arrays for cache & AVX-512 auto-vectorization |
+| **`Pool` (`PranDequePool`)** | $O(1)$ FIFO free-ring | Explicit handle `free()` | 32-bit generational handle traps **UAF & double-free** (`-1`) |
+| **`Channel` (`PranChannel`)** | Lock-free SPSC ring | Explicit `destroy()` | Cache-line-padded, cross-thread linear move (`E0111`) |
+
+## `Bucket[T]`: $O(1)$ Non-Escaping Scratch Arena
+
+Inside a `pfun`, `Bucket[T](N)` bump-allocates contiguous POD elements from the thread-local bucket arena and rolls back automatically when the `pfun` returns:
+
+- Zero `malloc` / `free` contention.
+- Zero GC pressure.
+- Compile-time POD check (`E0102`): non-POD types like `String`, `Vec`, `Map`, or `Box` cannot live in a `Bucket[T]` or `Slab[T]`.
+- Compile-time non-escape check (`E0103`): bucket-backed pointers or slices cannot be returned or stored into caller parameters.
+- Optional `--dev` poison mode marks rolled-back bucket memory so accidental misuse surfaces immediately.
+
+## `Slab[T]` and First-Class `soa struct`
+
+In an Array-of-Structs (AoS) layout, reading just the `x` coordinate of 10 million particles drags `y`, `vx`, and `vy` through your L1 cache—wasting 75% of memory bandwidth.
+
+Prefixing a struct with `soa` instructs Pran to store each field in its own **64-byte-aligned contiguous column slice**:
+
+```pran
+soa struct Particle {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
+@checkfree
+pfun advance(mut px: Slice[f32], in vx: Slice[f32], dt: f32) -> f64 {
+    var acc: f64 = 0.0
+    if px.len == vx.len {
+        for i in 0..px.len {
+            let next = px[i] + vx[i] * dt
+            px[i] = next
+            acc = acc + (next as f64)
+        }
+    }
+    acc
+}
+
+pfun(io) main() {
+    var world = Slab[Particle](256)
+    for i in 0..256 {
+        world.x[i] = (i as f32) * 0.5f32
+        world.vx[i] = 2.0f32
+    }
+    let total = advance(mut world.x, world.vx, 0.25f32)
+    println("total={total}")
+}
+```
+
+On the 10M-particle Intel Xeon Platinum 8481C benchmark (`152.6 MiB`), this layout lets Pran (`nogc+fm`) execute a pass in **`16.51 ms`**—beating `gcc -O3` (`17.76 ms`), Zig (`24.58 ms`), Go (`28.53 ms`), LuaJIT (`46.73 ms`), and V8 (`57.03 ms`).
+
+## Generational `Pool` (`PranDequePool`)
+
+When you need **millions of long-lived objects with random alloc/free churn**—game entities, network sessions, order-book nodes—neither a frame-scoped `Bucket[T]` nor a tracing GC is ideal.
+
+Pran's built-in `Pool` (`use core.pool`) pairs a contiguous 64-byte-aligned slot arena with a FIFO free-index ring deque and a **32-bit generation counter per slot**:
+
+- Every `pool.alloc()` returns a packed 64-bit generational handle (`slot_index` + `generation`).
+- `pool.free(h)` validates the generation, increments it, and pushes the slot onto the FIFO free ring.
+- Any subsequent **use-after-free** (`pool.get(stale_h)` / `pool.set(stale_h, ...)`) or **double-free** (`pool.free(stale_h)`) fails deterministically and returns `-1` instead of silently corrupting memory!
+
+```pran
+use core.pool
+
+pfun(io) main() {
+    let p = Pool(16, 32)
+    let h = p.alloc()
+    let _ = p.set(h, 0, 1234)
+    let live_val = p.get(h, 0)
+    let freed_ok = p.free(h)
+    let uaf_val = p.get(h, 0)     // stale generation -> -1
+    let df_val = p.free(h)        // double free -> -1
+    println("live={live_val} freed={freed_ok} uaf={uaf_val} df={df_val}")
+    p.destroy()
+}
+```
+
+Output:
+
+```text
+live=1234 freed=1 uaf=-1 df=-1
+```
+
+On the 500k-live / 5M-churn Xeon benchmark, `Pool` finishes in **`172.04 ms`** (`p99.9 72.0 µs`, `39.5 MiB` RSS)—faster than C `malloc` (`226.0 ms`), Zig `malloc` (`245.5 ms`), and Rust `Box<Obj>` (`550.0 ms`), with `166×–611×` lower `p99.9` latency than Java G1, Node V8, and LuaJIT!
+
+> **Benchmark honesty note:** A manual unsafe free-list in Zig is faster (`39.27 ms`) with no UAF/DF trapping, and a Rust `slotmap`/arena crate sits in the same safe-pool category. Inlining generational checks directly into LLVM IR is a top v0.3 priority.
+
+## Cache-Line-Padded `Channel` (`PranChannel`)
+
+For producer/consumer pipelines across OS threads, `std.channel` wraps Pran's lock-free cache-line-padded SPSC ring buffer (`Channel(cap)` with `send`, `recv`, `destroy`). When a handle is moved into a spawned thread via `pran_thread_spawn_owned(worker, handle)`, the compiler enforces **linear move semantics (`E0111`)** so the parent thread cannot touch the handle again.
+
+## Flat Heap Primitives (`core.*`)
+
+For idiomatic everyday collections in zero-GC code, use the embedded `core.*` structs instead of raw `alloc_bytes` / `mem_load_i64`:
+
+- `VecI64` & real IEEE-754 `VecF64` (`core.vec`)
+- `FlatMap` (`core.map` — open addressing, 70% auto-rehash, tombstones)
+- `StrBuf` (`core.str` — growable UTF-8 builder)
+- `RingBuf` (`core.ring` — power-of-two circular queue)
+- `Pool` (`core.pool` — generational safe arena)
+
+All of these are 100% `pfun` and work identically under `--bundle=nogc` and `--bundle=jit-nogc`. See [Chapter 10](10_stdlib_core.md) for the full API reference.
+
+---
+
+
+<!-- Chapter: 7. Soundness & Error Index (E0101–E0112) (07_soundness_and_errors.md) -->
+
+# 7. Soundness & Error Index (`E0101`–`E0112`)
+
+Every compile-time safety contract in Pran maps to a stable diagnostic code from **`E0101` through `E0112`**. Run `pran check <file>` for colored Rust-style caret diagnostics, or `pran check <file> --json` for machine-readable output:
+
+```json
+[
+  {
+    "code": "E0104",
+    "severity": "error",
+    "message": "Rule 4 aliasing error in 'bad' at 8:5: variable 'xs' passed multiple times to pfun 'add_inplace' with overlapping mut access",
+    "file": "tests/negative/err_alias.pran",
+    "line": 8,
+    "col": 5,
+    "snippet": "...",
+    "why": "Rule 4 enforces disjoint mutability so pfun slices can lower to LLVM noalias safely.",
+    "fix": "..."
+  }
+]
+```
+
+## Complete Error Code Summary
+
+| Code | Rule Enforced | Quick Fix |
+| :--- | :--- | :--- |
+| **`E0101`** | GC call, GC `fun`, or `extern` missing `guarantee(no_gc)` inside `pfun` | Move GC work to `fun`, or mark a verified C extern `guarantee(no_gc)` |
+| **`E0102`** | Non-POD type stored in `Bucket[T]` or `Slab[T]` | Store only POD scalars or POD structs |
+| **`E0103`** | `Bucket[T]` or bucket-backed reference escaping its defining `pfun` | Return scalar/POD values or write output into a caller-owned `Slab[T]` |
+| **`E0104`** | Rule 4 disjoint `mut` slice aliasing violation in `pfun` call | Pass distinct buffers or drop `mut` |
+| **`E0105`** | Static `Bucket[T](N)` overrun beyond `pfun(budget: ...)` | Shrink `N` or raise the declared `budget:` |
+| **`E0106`** | OS I/O call (or `extern` missing `guarantee(no_io)`) inside plain `pfun` | Mark `pfun(io)` or lift I/O to `fun` |
+| **`E0107`** | `--bundle=nogc` build declares GC `fun main()` | Change entry point to `pfun main()` or `pfun(io) main()` |
+| **`E0108`** | Unproved array/slice index inside `@checkfree pfun` | Loop `for i in 0..arr.len` or guard `if a.len == b.len` |
+| **`E0109`** | Illegal `@gpu` operation (`fun`, `pfun(io)`, `Bucket[T]`, I/O, recursion) | Keep `@gpu` body pure, non-recursive scalar/buffer math |
+| **`E0110`** | Non-leaf JVM bytecode lifted via `extern "JVM"` (e.g., `0xBB new`) | Lift only pure static numeric JVM methods |
+| **`E0111`** | Use-after-move of handle passed to `pran_thread_spawn_owned` | Remove parent-scope references after ownership transfer |
+| **`E0112`** | `pub(read)` mutation outside `impl`, non-exhaustive `match`/arity, or `?` mismatch | Fix visibility, cover all variants, or return `Option`/`Result` |
+
+---
+
+## Detailed Diagnostics & Fixes
+
+### `E0101` — GC Call or Unverified `extern` Inside `pfun`
+
+**Triggered when:** A `pfun` calls a GC `fun`, invokes `std.gc.*`, or calls an `extern "C"` function lacking `guarantee(no_gc)`.
+
+```pran,compile_fail:E0101
+fun gc_helper() -> i64 {
+    let _ = std.gc.collect()
+    1
+}
+
+pfun hot(x: i64) -> i64 {
+    x + gc_helper()
+}
+
+pfun(io) main() {
+    let _ = hot(5)
+}
+```
+
+**Why:** Calling the GC inside a verified data-plane kernel would invalidate zero-GC latency guarantees and omit root registration.
+
+**Fix:** Compute pure work inside `pfun` and invoke `gc_helper()` from `fun`.
+
+### `E0102` — Non-POD Type in `Bucket[T]` or `Slab[T]`
+
+**Triggered when:** `Bucket[T]` or `Slab[T]` is parameterized by a managed/non-POD type such as `String`, `Vec`, `Map`, or `Box`.
+
+**Why:** `Bucket[T]` rolls back in $O(1)$ without running destructors or notifying the GC.
+
+**Fix:** Store only scalars (`i32`, `i64`, `f32`, `f64`, `bool`) or flat POD structs.
+
+### `E0103` — Bucket Escape Violation
+
+**Triggered when:** A `pfun` returns a `Bucket[T]` or stores a bucket-backed reference into an external parameter.
+
+```pran,compile_fail:E0103
+pfun leaky() -> Bucket[f64] {
+    var b = Bucket[f64](16)
+    b
+}
+
+pfun(io) main() {
+    let _ = leaky()
+}
+```
+
+**Real `pran check` hint:** `Copy scalar/POD values out via return/leftover[T], or allocate long-lived output in a Slab[T].`
+
+### `E0104` — Rule 4 Disjoint `mut` Aliasing Violation
+
+**Triggered when:** The same variable is passed twice to a `pfun` where at least one parameter is `mut`.
+
+```pran,compile_fail:E0104
+@checkfree
+pfun add_inplace(mut dst: Slice[f64], in src: Slice[f64]) {
+    if dst.len == src.len {
+        for i in 0..dst.len {
+            dst[i] = dst[i] + src[i]
+        }
+    }
+}
+
+fun main() {
+    var xs = Slab[f64](16)
+    add_inplace(mut xs, xs)
+}
+```
+
+**Real `pran check` hint:** `Rule 4 enforces disjoint mutability so pfun slices can lower to LLVM noalias safely.`
+
+### `E0105` — Static `pfun(budget: ...)` Overrun
+
+**Triggered when:** Static `Bucket[T](CONST_LEN)` allocations in a `pfun(budget: ...)` exceed the declared byte cap.
+
+```pran,compile_fail:E0105
+pfun(budget: 4.kb) too_big() -> f64 {
+    var scratch = Bucket[f64](1024)   // 8192 bytes > 4096 bytes
+    scratch[0]
+}
+
+pfun(io) main() {
+    let _ = too_big()
+}
+```
+
+**Real `pran check` output:** `Bucket allocation requires 8192 bytes, exceeding declared budget of 4096 bytes`.
+
+### `E0106` — I/O Call Inside Plain `pfun`
+
+**Triggered when:** Plain `pfun` calls `println`, `print`, `std.fs.*`, `std.net.*`, `std.env.*`, `std.process.*`, `std.log.*`, `pran_fs_*`, `pran_net_*`, `pran_env_*`, `pran_process_*`, `pran_eprint_*`, `pran_stdin_*`, `pran_stdout_*`, or an `extern "C"` missing `guarantee(no_io)`.
+
+```pran,compile_fail:E0106
+pfun pure_math(x: i64) -> i64 {
+    println("nope {x}")
+    x
+}
+
+pfun(io) main() {
+    let _ = pure_math(3)
+}
+```
+
+**Fix:** Declare `pfun(io)` or move I/O to the caller.
+
+### `E0107` — `fun main()` Under `--bundle=nogc`
+
+**Triggered when:** Compiling with `--bundle=nogc` while `main()` is declared as `fun` instead of `pfun` or `pfun(io)`.
+
+**Fix:** Change `fun main()` to `pfun(io) main()`.
+
+### `E0108` — Unproved Index Under `@checkfree`
+
+**Triggered when:** An index inside `@checkfree pfun` cannot be statically proven `< arr.len`.
+
+```pran,compile_fail:E0108
+@checkfree
+pfun unsafe_read(in xs: Slice[f64], idx: i64) -> f64 {
+    xs[idx]
+}
+
+pfun(io) main() {
+    var xs = Slab[f64](8)
+    let _ = unsafe_read(xs, 12)
+}
+```
+
+**Real `pran check` hint:** `@checkfree removes runtime bounds checks and requires a static proof that every index is in-bounds.`
+
+**Fix:** Iterate `for i in 0..xs.len` or guard `if idx >= 0 && idx < xs.len`.
+
+### `E0109` — Illegal `@gpu` Kernel Operation
+
+**Triggered when:** A `@gpu` function is declared `fun` or `pfun(io)`, uses dynamic `Bucket[T]`, calls non-GPU functions, or calls itself recursively.
+
+**Fix:** Keep `@gpu` functions pure, non-recursive scalar and buffer math (`gpu_tid_x()`, `gpu_bid_x()`, `gpu_bdim_x()`).
+
+### `E0110` — JVM Pure-Leaf Lift Violation
+
+**Triggered when:** A method inside an `extern "JVM" "path.jar"` block contains forbidden bytecode such as `0xBB new` (heap allocation), virtual/interface dispatch, monitors, or throws.
+
+**Real `pran check` output:** `illegal opcode 0xBB new (heap allocation forbidden)`.
+
+**Fix:** Lift only pure static numeric JVM leaf methods. See [Chapter 12](12_interop_c_and_jvm.md).
+
+### `E0111` — Cross-Thread Linear Ownership Violation
+
+**Triggered when:** A handle passed to `pran_thread_spawn_owned(worker_fn, handle)` is accessed again in the parent scope.
+
+```pran,compile_fail:E0111
+pfun worker(ch: ptr) -> i64 {
+    pran_chan_recv(ch)
+}
+
+pfun(io) main() {
+    let ch = pran_chan_new(16)
+    let tid = pran_thread_spawn_owned(worker, ch)
+    let _ = pran_chan_send(ch, 99)
+    let _ = pran_thread_join(tid)
+}
+```
+
+**Fix:** Send initial data *before* `pran_thread_spawn_owned`, or avoid touching `ch` in the parent after transfer.
+
+### `E0112` — Visibility, Exhaustive `match`, or `?` Mismatch
+
+Covers three closely related structural rules:
+
+1. Mutating a `pub(read)` field outside its struct's `impl` block.
+2. Non-exhaustive `match` on an `enum`, `Option`, or `Result`, or wrong variant tuple arity.
+3. Using postfix `?` inside a function that does not return `Option[T]` or `Result[T, E]`.
+
+---
+
+
+<!-- Chapter: 8. Pran IR (PIR) & Execution Bundles (08_pir_and_bundles.md) -->
+
+# 8. Pran IR (`PIR`) & Execution Bundles
+
+In v0.2.0, Pran compiles every program through **one strongly typed, independently verifiable middle-end: Pran IR (`PIR`)**.
+
+```text
+.pran ──► Lex / Parse ──► Modules ─► Mono ─► Sema
+                                              │
+                                              ▼
+                       ┌──────────────────────────────────┐
+                       │   Pran IR (PIR) + Verifier       │◄──► app.pir (PRAN_PIR_V1)
+                       │  (Typed Slots + pfun Proof Check)│
+                       └────────┬────────────────┬────────┘
+                                ▼                ▼
+                        LLVM IR Backend    Cranelift JIT Backend
+                     (AOT, nogc, WASM,    (JIT, jit-nogc,
+                       PTX, AMDGPU, lib)   Adaptive Laws)
+```
+
+## Why One Typed IR Matters
+
+Before v0.2.0, LLVM and Cranelift lowered the AST independently—causing drift on `f32`/`f64`, flat structs, `impl` methods, short-circuit `&&`/`||`, and nested loops. With `compiler/src/pir/`:
+
+- **Every language feature is lowered once** in `pir/lower.rs`: lexical shadowing, short-circuit `&&`/`||`, `if`/`else` expressions, `while`/`loop`/`for`, `break`/`continue`, `match`, `?`, LIFO `defer`, default constructor args, `mut self` receivers, `Slab`/`Bucket`/`soa struct`, `Option`/`Result`, and `extern`/`@gpu`/`@wasm`/`@replay` metadata.
+- **Typed local slots instead of fragile manual $\phi$-nodes:** `PIR` uses SSA temporaries (`ValueId(u32)`) paired with typed local slots (`SlotLoad`, `SlotStore`, `SlotAddr`). Both LLVM (`alloca` + `mem2reg`) and Cranelift (`FunctionBuilder::declare_var` / `StackSlot`) lower typed slots straight to optimal machine registers!
+- **Shared aggregate ABI:** Both backends pass/return multi-field structs and enums identically via hidden `sret` pointers and `StackSlot` / `alloca` storage.
+
+### `PirType` System
+
+`Void`, `I1`, `I32`, `I64`, `F32`, `F64`, `Ptr`, `Struct(String)`, `Enum(String)`, `Slice(Box<PirType>)`, `SoaSlab(String)`, `Opt(Box<PirType>)`, `Res(Box<PirType>)`.
+
+### Proof Metadata (`PirFnMeta`)
+
+Every `PirFunc` carries its verified contracts right in the IR header: `is_pfun`, `allow_io`, `is_checkfree`, `is_fastmath`, `is_replay`, `is_gpu`, `is_wasm`, `is_export_c`, `is_inline`, `is_pub`, `budget_bytes`, and `uses_bucket`.
+
+## Portable, Proof-Carrying `.pir` Files (`PRAN_PIR_V1`)
+
+You can emit a standalone, checksum-verified `.pir` file from any `.pran` program and run it later **with zero source files present**:
+
+```bash
+pran build examples/basics/ergonomic_demo.pran --emit=pir -o ergonomic.pir
+pran check ergonomic.pir
+pran run ergonomic.pir
+```
+
+Every `PRAN_PIR_V1` file contains a **64-bit FNV-1a integrity hash** (`compiler/src/pir/codec.rs`). When `pran check` or `pran run` loads a `.pir` file, it:
+
+1. Verifies the `PRAN_PIR_V1` magic header and recomputes the FNV-1a checksum—rejecting corrupted or modified files.
+2. Runs **`pir::verify::verify_module(&pir)`** independently on the IR:
+   - Every basic block ends with a valid terminator targeting valid block IDs.
+   - Every referenced `ValueId` and `SlotId` is defined in the function.
+   - Any function marked `is_pfun == true` contains **zero** calls to `pran_gc_*` or GC `fun`s (`E0101`).
+   - Any plain `pfun` (`allow_io == false`) contains **zero** OS I/O calls (`pran_fs_*`, `pran_net_*`, `pran_print_*`, `pran_env_*`, `pran_process_*`, `E0106`).
+3. Only after verification passes does Cranelift JIT compile a single instruction!
+
+> **Tamper resistance:** Even if an attacker manually edits a `.pir` file and recomputes the FNV-1a hash to sneak a `pran_gc_alloc` call into a `pfun`, `pir/verify.rs` rejects the file before execution.
+
+## The Four Execution Bundles
+
+| Bundle Flag | Backend | GC Linked? | Typical Use |
+| :--- | :--- | :---: | :--- |
+| `--bundle=aot` (default) | LLVM IR → native binary | Yes (2-Gen GC) | Full apps combining `fun` control plane + `pfun` data plane |
+| `--bundle=nogc` (`--no-gc`) | LLVM IR → native binary | **No** | Minimal ~32 KB binaries, embedded/CLI/KV servers (`E0107` enforces `pfun` `main`) |
+| `--bundle=jit` | Cranelift 0.116 JIT | Yes | Instant execution, zero-GCC on Windows/Linux/macOS, Adaptive JIT laws |
+| `--bundle=jit-nogc` | Cranelift 0.116 JIT | **No** | Zero-GC, zero-GCC instant execution with prebuilt `pran_rt_nogc.{dll,so,dylib}` |
+
+### Inspection Flags
+
+- `--emit=pir` (or `--emit=ir`): Print/write verified `PRAN_PIR_V1` IR.
+- `--emit=llvm`: Print/write LLVM IR emitted by `compiler/src/backend/llvm_pir.rs`.
+- `--emit=ast`: Print the parsed AST after module resolution.
+
+---
+
+
+<!-- Chapter: 9. Adaptive JIT & Mathematical Laws (09_adaptive_jit_laws.md) -->
+
+# 9. Adaptive JIT & Mathematical Laws
+
+Most JIT runtimes rely on hand-tuned magic thresholds ("compile after 10,000 calls, evict LRU when full"). Under **multi-tenant Zipfian skew** and tight code-cache budgets, naive eager JITs suffer **Retrograde Collapse**—spending more CPU compiling and thrashing cold rules than they ever save by executing hot code.
+
+Pran v0.2.0 embeds four peer-reviewed mathematical control laws directly inside its Cranelift JIT runtime (`compiler/src/runtime_laws/adaptive.rs`).
+
+## The Five Ideas in Plain English
+
+### 1. Theorem 1.0 — The Proportion Law $S(\phi)$ & Retrograde Collapse
+
+Given a Zipf($s$) rule catalog, steady-state compiled speedup $S_0$, normalized compile cost $\rho$, and cache-pressure penalty $k_{\text{cat}}$, the net end-to-end speedup $S(\phi)$ as a function of the fraction of rules compiled ($\phi$) rises steeply to a unique optimum $\phi^*$—and then **crashes below `1.0x` (Retrograde Collapse)** if you keep compiling cold rules eagerly.
+
+You can explore this curve interactively in the **Adaptive Laws Lab** on the [Pran homepage](../index.html#laws), powered by `web/site.pran` compiled to WebAssembly.
+
+### 2. Algorithm 1 (`policy_id = 3`) — Cost-Normalized Tiering + Admission-Gated LFU
+
+`Algorithm1Controller` avoids magic constants by combining three mechanisms:
+
+- **1/16-subsampled Space-Saving sketch** (`SKETCH_CAPACITY = 512`, `SUBSAMPLE_STRIDE = 16`, refreshed every 256 observations) to estimate Zipf skew $s$ live at near-zero overhead.
+- **Cost-normalized per-rule threshold:**
+  $$T_k = \max\!\left(\left\lfloor \frac{\lambda_{\text{asy}}^* \cdot \theta_k}{s} \right\rfloor,\ \left\lfloor \frac{1}{s} \right\rfloor,\ R_{C_{\max}+1}\right)$$
+  where $\theta_k$ is rule $k$'s compile-to-exec cost ratio and $\lambda_{\text{asy}}^*$ solves $g_s(\lambda / R_u) = g_s(\lambda \cdot R_u)$.
+- **Admission-Gated LFU:** When the code cache is full, a new candidate only evicts the coldest resident rule if `candidate_hits > victim_hits`. Result: **0 thrashing evictions** once the hot set settles!
+
+### 3. Coupling 1 — GC Shadow Tax ($\Omega_{\text{eff}}$)
+
+Compiling JIT code inside a GC-managed process consumes heap headroom and increases GC frequency, while reducing managed bytecode allocation saves GC work. `ShadowTaxModel` computes the effective compile cost:
+
+$$\Omega_{\text{eff}} = \Omega_{\text{comp}} + \frac{W_{\text{GC}}}{H_{\text{free}}} \cdot \Delta m - \frac{k_{\text{GC}} \cdot L_{\text{live}}}{H_{\text{free}}} \cdot \Delta a_{\text{saved}}, \qquad H_{\text{free}} = \max(M - L_{\text{live}} - M_{\text{jit}}, 1)$$
+
+### 4. Theorem L1 (`policy_id = 4`) — Computational Light Cone & Event-Horizon Freeze
+
+When execution must finish within a bounded horizon uncertainty $B$ (normalized to break-even), `LightConeController` computes the exact critical boundary $B_{\text{crit}}(s)$ (solving $(\alpha - 1)(B - 1)(B^{\alpha} - 1) = \alpha B (B^{\alpha - 1} - 1)$ with $\alpha = 1/s$; at $s = 0.5$, **$B_{\text{crit}} = 1 + \sqrt{2} \approx 2.4142$**):
+
+- **Regime I ($B \le B_{\text{crit}}$):** One-shot tiering (`t_stop = 0`).
+- **Regime II ($B > B_{\text{crit}}$):** Continuous optimal ODE schedule that hits an **Event-Horizon Freeze at $t_{\text{stop}} < B$** (e.g., at $s = 0.5, B = 10$, $t_{\text{stop}} \approx 6.024$). In the dead zone $(t_{\text{stop}}, B]$, any remaining compilation cannot pay back its cost before the horizon closes—so Pran enforces **strictly `0` post-freeze compilations**!
+
+### 5. Theorem D3 (`policy_id = 5`) — Universal $s$-Independent Lindy Curve
+
+When skew $s$ is unknown or shifting rapidly, `LindyController` uses an $s$-independent survival threshold curve based on rule age:
+
+$$T_{\text{lindy}}(\text{age}) = \frac{\gamma \cdot \theta \cdot \text{age}}{t_0 + \text{age}}, \qquad t_{\min} = \frac{t_0}{\gamma \sqrt{\theta}}$$
+
+Paired with an exponential freeze cap ($\lambda \ge A / \theta$), it naturally waits for rules that survive long enough to justify native compilation without needing to estimate $s$.
+
+## Using Adaptive Tiering Directly From Pran
+
+All five controllers are exposed natively under `--bundle=jit` and `--bundle=jit-nogc`:
+
+| `policy_id` | Controller | `param_a_milli` / `param_b_milli` |
+| :---: | :--- | :--- |
+| `0` | `PureAOT` | Unused (always AOT/fallback) |
+| `1` | `PureEager` | Unused (compile everything immediately — baseline showing thrashing) |
+| `2` | `FixedGlobalT` | `param_a_milli` = fixed compile hit threshold |
+| `3` | `Algorithm1` | `param_a_milli` = `R_u` ratio (e.g. `2500`), `param_b_milli` = cost/skew scale |
+| `4` | `LightConeODE` | `param_a_milli` = skew $s \times 1000$, `param_b_milli` = horizon $B \times 1000$ |
+| `5` | `LindyCurve` | `param_a_milli` = $\gamma \times 1000$, `param_b_milli` = $t_0 \times 1000$ |
+
+```pran
+pfun(io) main() {
+    let h = pran_adaptive_new(3, 6, 2500, 40000)
+    let _r0 = pran_adaptive_register_rule(h, 0, r"pfun r0(x: i64) -> i64 { x * 3 + 7 }", 16)
+    let _r1 = pran_adaptive_register_rule(h, 1, r"pfun r1(x: i64) -> i64 { x * 5 - 3 }", 14)
+
+    var sum: i64 = 0
+    for step in 0..1000 {
+        let rid = if (step % 4) == 0 { 1 } else { 0 }
+        sum += pran_adaptive_exec(h, rid, step, step, 0)
+    }
+    let compiles = pran_adaptive_stats(h, 0)
+    let evictions = pran_adaptive_stats(h, 1)
+    let post_freeze = pran_adaptive_stats(h, 4)
+    println("sum={sum} compiles={compiles} evictions={evictions} post_freeze={post_freeze}")
+    pran_adaptive_destroy(h)
+}
+```
+
+### Stat Indices (`pran_adaptive_stats(h, stat_id)`)
+
+`0` = `compiles` · `1` = `evictions` · `2` = `jit_hits` · `3` = `aot_hits` · `4` = `post_freeze_compiles` · `5` = `est_skew_milli`.
+
+> **Promise Gate safety:** Every dynamically registered rule string is parsed, type-checked, and `pfun`-verified (and rejected if it calls GC `fun`s—tested by `T10` in Torture20) before Cranelift compiles it.
+
+## Measured Impact (`examples/adaptive_jit/adaptive_laws_jit.pran`)
+
+On the 32-rule Zipfian catalog with cache capacity `6` and `20,000` calls, all five policies produce the bit-for-bit identical checksum **`4298474800`**:
+
+| Policy | Compiles | Evictions | Post-Freeze Compiles | Wall Time | Speedup vs `PureEager` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `PureEager` | `3,105+` | `3,099` | — | `284.8 ms` | `1.0×` |
+| **`Algorithm1`** | **`6`** | **`0`** | `0` | **`1.28 ms`** | **`222×`** |
+| **`LightConeODE`** | **`6`** | **`0`** | **`0`** | **`1.49 ms`** | **`191×`** |
+| **`LindyCurve`** | **`6`** | **`0`** | `0` | **`2.31 ms`** | **`123×`** |
+
+And on the 5M-op Intel Xeon Platinum 8481C **live 256B GC Storm** benchmark (Pillar 4): `LightConeODE` finishes steady-state in **`39.18 ms`** (`43.6 ms` wall, `5.75 MiB` RSS; `38.27 ms` under `jit-nogc` → GC storm adds only `0.91 ms`)—**17.9× faster than LuaJIT** and **15.9× faster than Node V8**!
+
+---
+
+
+<!-- Chapter: 10. Standard Library: core.* (10_stdlib_core.md) -->
+
+# 10. Standard Library: `core.*`
+
+All **11 `core.*` modules** are written in **100% pure zero-GC Pran (`pfun`)** and embedded directly inside the `pran` binary via `include_str!`. Import them with `use core.<name>` anywhere—including `--bundle=nogc`, `--bundle=jit-nogc`, and standalone `.pir` files—with zero external paths or GC allocations.
+
+## Module Overview
+
+| Module | Key Struct / Purpose |
+| :--- | :--- |
+| `core.vec` | `VecI64`, `VecF64` (real `f64`), plus raw `vec_i64_*`, `vec_u8_*`, `vec_f64_*` |
+| `core.map` | `FlatMap` (`i64 -> i64` open-addressing map, 70% auto-rehash, tombstones) |
+| `core.str` | `StrBuf` growable UTF-8 builder + zero-copy `str_*` scanners |
+| `core.rand` | `Rng` (`SplitMix64` PRNG with `mut self`) + `rng_*` flat helpers |
+| `core.ring` | `RingBuf` power-of-two fixed-capacity circular queue |
+| `core.pool` | `Pool` wrapping generational `PranDequePool` (UAF & double-free trap) |
+| `core.math` | Pure integer helpers (`gcd_i64`, `isqrt_i64`, `clamp_i64`, ...) + `f64` libm wrappers |
+| `core.hash` | `mix64`, `fnv1a_i64`, `fnv1a_bytes`, `fnv1a_str` |
+| `core.bytes` | `bytes_copy`, `bytes_zero`, `bytes_eq`, `bytes_find_byte`, LE `u32`/`i64` load/store |
+| `core.sort` | `sort_i64`, `is_sorted_i64`, `binary_search_i64`, `reverse_i64` |
+| `core.json` | Zero-copy `json_skip_ws`, `json_find_key_value`, `json_scan_i64` |
+
+---
+
+## `core.vec` — Dynamic Vectors
+
+**Structs & methods:**
+
+- `VecI64(cap: i64 = 8)`: `push(val: i64)`, `pop() -> i64`, `get(idx: i64) -> i64`, `set(idx: i64, val: i64)`, `len() -> i64`, `cap() -> i64`, `clear()`, `free()`.
+- `VecF64(cap: i64 = 8)`: `push(val: f64)`, `get(idx: i64) -> f64`, `set(idx: i64, val: f64)`, `len() -> i64`, `cap() -> i64`, `clear()`, `free()`.
+
+**Flat helpers:** `vec_i64_{new,grow,push,pop,get,set,len,cap,data,clear,free}`, `vec_u8_{new,push,get,len,cap,data,clear,free}`, `vec_f64_{new,push,get,set,len,cap,clear,free}`.
+
+## `core.map` — `FlatMap` (`i64 -> i64`)
+
+- `FlatMap(cap: i64 = 16)`: `insert(key, val)`, `get(key) -> i64`, `get_or(key, fallback) -> i64`, `contains(key) -> i64`, `remove(key) -> i64`, `len() -> i64`, `free()`.
+- Flat helpers: `map_hash`, `map_new`, `map_rehash`, `map_insert`, `map_find_slot`, `map_get`, `map_get_or`, `map_contains`, `map_remove`, `map_len`, `map_free`.
+
+## `core.str` — `StrBuf` & String Scanners
+
+- `StrBuf(cap: i64 = 64)`: `push_str(s: ptr)`, `push_u8(b: i64)`, `push_i64(val: i64)`, `len() -> i64`, `as_str() -> ptr`, `clear()`, `free()`.
+- Flat helpers: `strbuf_{new,reserve,push_u8,push_bytes,push_str,push_i64,len,ptr,clear,free}`, `str_len(s)`, `str_eq(a, b)`, `str_starts_with(s, prefix)`, `str_find_byte(s, start, len, target)`, `str_parse_i64(s, start, len)`.
+
+## `core.rand` — Deterministic `SplitMix64`
+
+- `Rng(seed: i64 = 1337)`: `next(mut self) -> i64`, `range(mut self, lo: i64, hi: i64) -> i64` (note: bind with `var rng = Rng(42)` because `next` and `range` take `mut self`).
+- Flat helpers: `rng_new(seed)`, `rng_next(r)`, `rng_range(r, bound)`, `rng_free(r)`.
+
+## `core.ring` — Circular Queue
+
+- `RingBuf(cap: i64 = 16)`: `push(val: i64) -> i64` (`1` ok / `0` full), `pop() -> i64`, `len() -> i64`, `free()`.
+- Flat helpers: `ring_new`, `ring_push`, `ring_pop`, `ring_len`, `ring_free`.
+
+## `core.pool` — Generational Safe Pool
+
+- `Pool(capacity: i64 = 64, slot_bytes: i64 = 32)`: `alloc() -> i64`, `free(h: i64) -> i64`, `get(h: i64, off: i64 = 0) -> i64`, `set(h: i64, off: i64, val: i64) -> i64`, `live() -> i64`, `destroy()`.
+- Flat helpers: `pool_new`, `pool_alloc`, `pool_free`, `pool_get`, `pool_set`, `pool_live`, `pool_destroy`.
+
+## `core.math` — Integer & Float Math
+
+- **Integer (pure arithmetic, safe on freestanding WASM):** `abs_i64`, `min_i64`, `max_i64`, `clamp_i64`, `sign_i64`, `pow_i64`, `isqrt_i64`, `gcd_i64`, `lcm_i64`, `next_pow2_i64`, `lerp_i64(a, b, t, denom)`.
+- **Float (`f64`, backed by C11 libm runtime shims):** `pow_f64(a, b)`, `exp_f64(x)`, `log_f64(x)`, `floor_f64(x)`, `ceil_f64(x)`.
+
+## `core.hash`, `core.bytes`, `core.sort`, `core.json`
+
+- **`core.hash`:** `mix64(x)`, `fnv1a_i64(key)`, `fnv1a_bytes(buf, len)`, `fnv1a_str(s)`.
+- **`core.bytes`:** `bytes_copy(dst, src, n)`, `bytes_zero(dst, n)`, `bytes_eq(a, b, n)`, `bytes_find_byte(buf, start, len, target)`, `bytes_load_u32_le(buf, off)`, `bytes_store_u32_le(buf, off, val)`, `bytes_load_i64_le(buf, off)`, `bytes_store_i64_le(buf, off, val)`.
+- **`core.sort`:** `sort_i64(arr, len)`, `is_sorted_i64(arr, len)`, `binary_search_i64(arr, len, target)`, `reverse_i64(arr, len)`.
+- **`core.json`:** `json_skip_ws(buf, start, len)`, `json_find_key_value(buf, len, key)`, `json_scan_i64(buf, len, key, fallback)`.
+
+## Putting `core.*` Together
+
+```pran
+use core.vec
+use core.map
+use core.str
+use core.rand
+use core.math
+use core.json
+
+pfun(io) main() {
+    let v = VecF64()
+    v.push(1.5)
+    v.push(2.25)
+    let fsum = v.get(0) + v.get(1)
+    v.free()
+
+    let m = FlatMap()
+    m.insert(7, 42)
+    let mv = m.get_or(7, -1)
+    m.free()
+
+    let sb = StrBuf()
+    sb.push_str("Pran v0.")
+    sb.push_i64(2)
+    let label = sb.as_str()
+    println("label={label} fsum={fsum} mv={mv}")
+    sb.free()
+
+    var rng = Rng(42)
+    let r = rng.range(1, 100)
+    let raw = "{{\"score\": 95}}"
+    let score = json_scan_i64(raw, str_len(raw), "score", 0)
+    let p = pow_f64(2.0, 5.0)
+    println("r={r} score={score} pow={p}")
+}
+```
+
+---
+
+
+<!-- Chapter: 11. Standard Library: std.* & Modules (11_stdlib_std_and_modules.md) -->
+
+# 11. Standard Library: `std.*` & Modules
+
+All **11 `std.*` modules** wrap thin, portable C11 OS shims (`runtime/pran_rt.c` with clean `_WIN32` and POSIX implementations) and are embedded directly into `pran`. Modules that touch OS resources are declared `pfun(io)`, so calling them from plain `pfun` is rejected at compile time with **`E0106`**.
+
+## Module Overview
+
+| Module | Tier | Exact Public API |
+| :--- | :--- | :--- |
+| `std.fs` | `pfun(io)` | `read_to_string(path) -> ptr`, `write_string(path, data, len) -> i64`, `append_string(path, data, len) -> i64`, `exists(path) -> i64`, `file_size(path) -> i64`, `remove(path) -> i64`, `mkdir(path) -> i64` |
+| `std.path` | `pfun` | `path_join(out, a, b) -> i64`, `path_has_ext(p, ext) -> i64`, `path_file_name_offset(p) -> i64` |
+| `std.io` | `pfun(io)` | `eprint(s)`, `eprintln(s)`, `flush()`, `read_line(buf, cap) -> i64` |
+| `std.env` | `pfun(io)` | `args_count() -> i64`, `arg(idx) -> ptr`, `env_var(key) -> ptr`, `has_var(key) -> i64`, `cwd(buf, cap) -> i64` |
+| `std.time` | `pfun` | `now_ns() -> i64`, `now_us() -> i64`, `now_ms() -> i64`, `elapsed_ms(start_ns) -> i64`, `sleep_us(us)`, `sleep_ms(ms)` |
+| `std.net` | `pfun(io)` | `tcp_listen(port)`, `tcp_listen_blocking(port)`, `tcp_accept(lfd)`, `tcp_accept_blocking(lfd)`, `tcp_read(fd, buf, cap)`, `tcp_write(fd, buf, len)`, `tcp_write_str(fd, s)`, `tcp_close(fd)`, `epoll_create()`, `epoll_add(epfd, fd)`, `epoll_wait(epfd, out_fds, max_ev)`, `http_write_200(fd, resp_buf, body, body_len)`, `http_write_404(fd)` |
+| `std.thread` | `pfun` | `thread_spawn(fn_addr, arg) -> i64`, `thread_spawn_owned(fn_addr, handle) -> i64`, `thread_join(tid) -> i64` |
+| `std.sync` | `pfun` | `Mutex` (`lock`, `unlock`, `destroy`), `mutex_{new,lock,unlock,destroy}`, `atomic_load(addr)`, `atomic_store(addr, val)`, `atomic_fetch_add(addr, delta)`, `cpu_pause()` |
+| `std.channel` | `pfun` | `Channel(capacity = 64)` (`send`, `recv`, `destroy`), `chan_{new,send,recv,try_recv,destroy}` |
+| `std.process` | `pfun(io)` | `process_exit(code)`, `process_exec(cmd) -> i64` |
+| `std.log` | `pfun(io)` | `log_info(msg)`, `log_warn(msg)`, `log_error(msg)` |
+
+In addition to those 11 `.pran` modules, the compiler provides built-in `std.gc.*` intrinsics (available only in `fun`, rejected in `pfun` with `E0101` and absent from `--bundle=nogc`).
+
+> **Note on `std.net`:** `epoll_*` wraps Linux `epoll` (returning `-1` / stub on Windows); the blocking TCP functions (`tcp_listen_blocking`, `tcp_accept_blocking`, `tcp_read`, `tcp_write`, `tcp_close`) work natively on Linux, macOS, and Windows Winsock2!
+
+## Module Resolution & Multi-File Projects
+
+The module loader (`compiler/src/frontend/modules.rs`) supports four import forms with recursive resolution, deduplication, and cycle detection:
+
+```pran,ignore
+use core.vec                        // import embedded stdlib module
+use std.fs                          // import std.fs
+use core.math.{clamp_i64, gcd_i64}  // selective item import
+use std.net as net                  // module alias
+use math_helper                     // local <source_dir>/math_helper.pran
+use helpers.math                    // local <source_dir>/helpers/math.pran
+```
+
+Qualified calls like `std.fs.exists("foo")` also auto-resolve the embedded module even without an explicit `use` statement.
+
+### Example: Using `std.time`, `std.sync`, `std.log`, and `std.env`
+
+```pran
+use std.time
+use std.sync
+use std.env
+use std.log
+
+pfun(io) main() {
+    let t0 = now_ns()
+    let m = Mutex()
+    m.lock()
+    let argc = args_count()
+    m.unlock()
+    m.destroy()
+    let dt = elapsed_ms(t0)
+    log_info("stdlib ok")
+    println("argc={argc} elapsed_ms={dt}")
+}
+```
+
+### Try Breaking It: Calling `std.fs.write_string` From Plain `pfun`
+
+```pran,compile_fail:E0106
+use std.fs
+
+pfun bad_writer() -> i64 {
+    write_string("out.txt", "hi", 2)
+}
+
+pfun(io) main() {
+    let _ = bad_writer()
+}
+```
+
+Because `std.fs.write_string` is declared `pfun(io)`, calling it from plain `pfun bad_writer()` fails with **`E0106`**.
+
+---
+
+
+<!-- Chapter: 12. C & JVM Interop (12_interop_c_and_jvm.md) -->
+
+# 12. C & JVM Interop
+
+Systems languages rarely live in isolation. Pran provides two zero-overhead foreign interop paths—both verified at compile time rather than hidden behind slow runtime bridges:
+
+1. **C ABI FFI (`extern "C"` / `extern "header.h"` + `--lib`)** with contract guarantees and the `--dev` lie detector.
+2. **Pure-Leaf JVM Bytecode Lifting (`extern "JVM" "path.jar"`)**, which compiles verified static JVM `.class` methods directly into native Pran IR / LLVM IR with **0 JVM and 0 JNI symbols**!
+
+---
+
+## Calling C From Pran (`extern`)
+
+When calling C from a `pfun`, Pran refuses to take purity on blind faith. Every external function must declare a `guarantee(...)` clause:
+
+| Guarantee Flag | Meaning | Required In |
+| :--- | :--- | :--- |
+| `no_gc` | Never triggers or allocates through Pran's GC | `pfun` and `pfun(io)` (`E0101` if missing) |
+| `no_io` | Performs no filesystem, network, or stdio I/O | plain `pfun` (`E0106` if missing) |
+| `readonly` | Does not mutate bytes behind input slice parameters | Enables `--dev` lie-detector hashing |
+| `no_alias` | Parameters do not alias in memory | Enables `--dev` lie-detector overlap check |
+
+```pran,ignore
+extern "sim_aux.h" {
+    guarantee(no_gc, no_io, readonly, no_alias)
+    fun wind_bias(@readonly in vx: Slice[f32]) -> f32
+}
+```
+
+Link the C implementation with `--link`:
+
+```bash
+pran run app.pran --link sim_aux.c --bundle=nogc
+```
+
+### The `--dev` Lie Detector
+
+A `guarantee(...)` contract is great—until a C library silently violates it. Compiling or running with `--dev` activates runtime contract verification inside `runtime/pran_rt.c`:
+
+- **`@readonly` parameters:** `pran_dev_check_readonly` hashes the buffer before and after the C call (`pran_dev_hash_bytes`) and traps if any byte changed.
+- **`no_alias` parameters:** `pran_dev_check_no_alias` checks byte-range overlap between mutable and input slices and traps on aliasing.
+
+In `--release` (default), lie-detector checks compile away completely for zero runtime overhead.
+
+---
+
+## Exporting Native C-ABI Libraries (`--lib`)
+
+Mark pure `pfun` functions with `@export_c pub pfun` to expose them to C, C++, Python `ctypes`, Go cgo, or Rust FFI:
+
+```pran
+@export_c
+pub pfun pran_add_mul(a: f32, b: f32, c: f32) -> f32 {
+    a * b + c
+}
+
+@export_c
+pub pfun pran_sum_sq(n: i64) -> i64 {
+    var acc: i64 = 0
+    for i in 0..n {
+        acc += i * i
+    }
+    acc
+}
+```
+
+Build the shared library and auto-generated C header:
+
+```bash
+pran build examples/targets/wasm_and_lib.pran --lib -o libpran_demo.so
+```
+
+This emits both the native shared library (`libpran_demo.so` / `.dll`) and a matching C header (`#ifndef PRAN_LIB_H` ... `extern "C"` declarations) using exact `<stdint.h>` types.
+
+---
+
+## Pure-Leaf JVM Bytecode Lifting (`extern "JVM"`)
+
+Unlike JNI or Panama wrappers—which boot a full JVM and cross a managed/native boundary—Pran's bytecode lifter (`compiler/src/backend/jvm_lift.rs`) parses `.jar` / `.class` bytecode directly at compile time, verifies that each method is a **pure numeric leaf**, and lifts it straight into native code:
+
+```pran,ignore
+extern "JVM" "FastMath.jar" {
+    pfun FastMath.gcd(a: i32, b: i32) -> i32
+    pfun FastMath.fib(n: i32) -> i32
+    pfun FastMath.fma3(a: f32, b: f32, c: f32) -> f32
+}
+
+pfun(io) main() -> i32 {
+    let g = FastMath.gcd(48, 18)
+    let f = FastMath.fib(20)
+    let m = FastMath.fma3(2.5f32, 4.0f32, 1.5f32)
+    println("jvm_lift gcd={g} fib={f} fma3={m}")
+    0
+}
+```
+
+Expected output (matching `examples/targets/jvm_lift_demo.pran`):
+
+```text
+jvm_lift gcd=6 fib=6765 fma3=11.500000
+```
+
+Resulting `--bundle=nogc` binary: **zero JVM runtime**, **zero `libjvm.so` dependency**, **zero JNI symbols**!
+
+### The Pure-Leaf Verifier (`E0110`)
+
+The lifter rejects any JVM method containing non-leaf bytecode at compile time with **`E0110`**:
+
+- Heap allocation (`0xBB new`, array allocation)
+- Virtual / interface dispatch
+- Monitors (`monitorenter` / `monitorexit`)
+- Exception throws (`athrow`)
+
+> **Example diagnostic (`tests/negative/err_jvm_nonleaf.pran`):** `illegal opcode 0xBB new (heap allocation forbidden)`.
+
+Keep lifted Java/Kotlin helpers pure static numeric functions operating on `i32`, `i64`, `f32`, or `f64`.
+
+---
+
+
+<!-- Chapter: 13. WASM, GPU & Replay Debugging (13_targets_wasm_gpu_replay.md) -->
+
+# 13. WASM, GPU & Replay Debugging
+
+Because `PIR` carries explicit numeric types, purity proofs, and target attributes, the LLVM backend (`compiler/src/backend/llvm_pir.rs`) can emit standalone **WebAssembly**, **NVIDIA CUDA PTX**, and **AMD AMDGPU GCN** kernels from the exact same `pfun` subset—plus deterministic **`@replay` crash snapshots** for native debugging.
+
+## Target Compatibility Matrix
+
+| Target Flag | LLVM Triple | Typical Output | Runtime Linked? |
+| :--- | :--- | :--- | :---: |
+| *(default)* | Host native | Executable / `.so` / `.dll` | `aot` or `nogc` |
+| `--target=wasm` | `wasm32-unknown-unknown` | `.wasm` module | None (freestanding `nogc`) |
+| `--target=gpu` | `nvptx64-nvidia-cuda` | `.ptx` kernel module | None (freestanding `nogc`) |
+| `--target=amdgpu` | `amdgcn-amd-amdhsa` | `.s` GCN kernel module | None (freestanding `nogc`) |
+
+---
+
+## WebAssembly (`--target=wasm`)
+
+Functions marked `@wasm` and `@export_c pub pfun` compile to **freestanding zero-import WebAssembly** with zero runtime or libc overhead.
+
+Here is a real particle physics kernel from `examples/targets/wasm_particles.pran`—which compiles to **`984 bytes` (`0.96 KB`)**:
+
+```pran
+@wasm
+@export_c
+pub pfun step_particles(
+    px: ptr,
+    py: ptr,
+    vx: ptr,
+    vy: ptr,
+    n: i32,
+    dt: f32,
+    attractor_x: f32,
+    attractor_y: f32,
+    width: f32,
+    height: f32
+) -> f32 {
+    var checksum: f32 = 0.0
+    var i: i32 = 0
+    while i < n {
+        let x = mem_load_f32(px, i)
+        let y = mem_load_f32(py, i)
+        var uvx = mem_load_f32(vx, i)
+        var uvy = mem_load_f32(vy, i)
+
+        let dx = attractor_x - x
+        let dy = attractor_y - y
+        let dist2 = dx * dx + dy * dy + 2500.0
+        let inv = 8000.0 / dist2
+        uvx = (uvx + dx * inv * dt) * 0.996
+        uvy = (uvy + dy * inv * dt) * 0.996
+
+        var nx = x + uvx * dt
+        var ny = y + uvy * dt
+        if nx < 0.0 { nx = 0.0; uvx = 0.0 - uvx * 0.85 }
+        if nx > width { nx = width; uvx = 0.0 - uvx * 0.85 }
+        if ny < 0.0 { ny = 0.0; uvy = 0.0 - uvy * 0.85 }
+        if ny > height { ny = height; uvy = 0.0 - uvy * 0.85 }
+
+        mem_store_f32(px, i, nx)
+        mem_store_f32(py, i, ny)
+        mem_store_f32(vx, i, uvx)
+        mem_store_f32(vy, i, uvy)
+        checksum = checksum + nx + ny
+        i += 1
+    }
+    checksum
+}
+```
+
+Compile and serve locally with zero Python or Node:
+
+```bash
+pran build examples/targets/wasm_particles.pran --target=wasm -o web/particles.wasm
+pran serve web --port=8000
+```
+
+> **Freestanding WASM rule:** Because `wasm-ld --no-entry` links **no libc/libm**, pure `@wasm` kernels should avoid `core.math`'s C-backed `pow_f64` / `log_f64` / `exp_f64`. Instead, write pure-Pran math helpers (exactly how `web/site.pran` powers the live homepage with zero JS imports and instantiates with `{}`).
+
+---
+
+## GPU Kernels (`--target=gpu` and `--target=amdgpu`)
+
+Mark pure, non-recursive scalar/buffer kernels with `@gpu`. Built-in thread/block intrinsics lower directly to target LLVM intrinsics (`llvm.nvvm.read.ptx.sreg.*` on NVPTX and `llvm.amdgcn.workitem.id.x` / `workgroup.id.x` / `dispatch.ptr` on AMDGPU):
+
+```pran
+@gpu
+pfun saxpy_kernel(a: f32, in x: ptr, mut y: ptr, n: i32) {
+    let tid = gpu_tid_x()
+    let bid = gpu_bid_x()
+    let bdim = gpu_bdim_x()
+    let idx = bid * bdim + tid
+    if idx < n {
+        let xi = mem_load_f32(x, idx)
+        let yi = mem_load_f32(y, idx)
+        mem_store_f32(y, idx, fma_f32(a, xi, yi))
+    }
+}
+```
+
+Build both targets from the same source:
+
+```bash
+pran build examples/targets/gpu_saxpy.pran --target=gpu -o gpu_saxpy.ptx
+pran build examples/targets/gpu_saxpy.pran --target=amdgpu -o gpu_saxpy.s
+```
+
+Any illegal `@gpu` construct (`fun`, `pfun(io)`, dynamic `Bucket[T]`, OS I/O, or recursion) is rejected at compile time with **`E0109`**.
+
+> **Honest v0.2.0 status:** `--target=gpu` and `--target=amdgpu` emit verified PTX / AMDGPU **kernel modules** only. A unified host-side GPU launcher API (CUDA / HIP buffer upload + dispatch) is **Planned for v0.3**.
+
+---
+
+## `@fastmath`
+
+Applying `@fastmath` to a function (or passing `--fast-math` on the CLI) permits LLVM floating-point reassociation and FMA contraction—useful for physics and DSP loops when strict IEEE rounding order is not required.
+
+---
+
+## Deterministic Crash Replay (`@replay`)
+
+Annotating a function with `@replay` redirects `core.debug.assert` failures to `pran_replay_assert` in `runtime/pran_rt.c`:
+
+- Captures the failing assertion context into a binary snapshot file (`/tmp/pran_<fn>.replay`) with magic header **`PRAN_REPLAY_V1`**.
+- Exits deterministically with status code **`2`**.
+
+This makes intermittent assertion failures in data-plane kernels reproducible offline instead of vanishing under a debugger.
+
+---
+
+
+<!-- Chapter: 14. Benchmarks, Limits & Roadmap (14_benchmarks_and_roadmap.md) -->
+
+# 14. Benchmarks, Limits & Roadmap
+
+All benchmark numbers below come from **`benchmarks/RESULTS_XEON_10LANG.md`** and were collected on reproducible Linux hardware with exact checksum parity and zero errors across all 10 languages.
+
+## Test Environment
+
+- **Hardware:** 2-core **Intel Xeon Platinum 8481C** (AVX-512, x86-64 Linux)
+- **Toolchains:** Pran (`--bundle=nogc` AOT / `--bundle=jit-nogc` & `--bundle=jit` Cranelift JIT), GCC `12.2.0` (`-O3 -march=native`), G++ `12.2.0` (`-std=c++20 -O3 -march=native`), Rust `1.100.1` (`-C opt-level=3 -C target-cpu=native`), Zig `0.17.1` (`-O ReleaseFast -mcpu=native`), Go `1.27.4`, OpenJDK `25 LTS` (G1 & ZGC), OpenJDK `28 EA`, Node.js `v18.20.4` (V8), LuaJIT `2.1.0-beta3`, Python `3.11.2` (CPython + NumPy).
+- **Correctness gate:** Exact numeric checksum parity across every workload; read-after-write `SET→GET` verification and `0` errors on every HTTP/1.1 KV server trial.
+
+---
+
+## Pillar 1 — 10M-Particle SoA Physics (`152.6 MiB`)
+
+| Runtime | Mean Pass | Peak RSS | Compile | Binary |
+| :--- | :---: | :---: | :---: | :---: |
+| Java 25 LTS (warmed) | `14.73 ms` | `197.9 MiB` | `648.8 ms` | `1.4 KB` |
+| C++20 (`g++ -O3`) | `14.74 ms` | `152.8 MiB` | `1,011.2 ms` | `16.2 KB` |
+| Rust `1.100.1` | `14.95 ms` | `152.9 MiB` | `399.9 ms` | `4,400.2 KB` |
+| **Pran (`nogc+fm`)** | **`16.51 ms`** | **`152.6 MiB`** | **`81.6 ms`** | **`32.8 KB`** |
+| C (`gcc -O3`) | `17.76 ms` | `152.6 MiB` | `87.0 ms` | `15.7 KB` |
+| Zig `0.17.1` (`ReleaseFast`) | `24.58 ms` | `152.9 MiB` | `156.7 ms` | `137.1 KB` |
+| Go `1.27.4` | `28.53 ms` | `155.1 MiB` | `281.8 ms` | `2,320.3 KB` |
+| LuaJIT `2.1` | `46.73 ms` | `153.3 MiB` | JIT | — |
+| Node.js V8 | `57.03 ms` | `169.3 MiB` | JIT | `1.5 KB` |
+| Python 3 (NumPy) | `206.28 ms` | `354.9 MiB` | — | `1.0 KB` |
+
+## Pillar 2 — 500k-Node / 2M-Edge Dijkstra (`chk=36546180`)
+
+| Runtime | Mean Run | Peak RSS | Compile | Binary |
+| :--- | :---: | :---: | :---: | :---: |
+| **Pran (`nogc`) — #1 Overall** | **`17.04 ms`** | `64.88 MiB`¹ | **`70.2 ms`** | **`32.7 KB`** |
+| Rust `1.100.1` | `20.60 ms` | `35.66 MiB` | `273.3 ms` | `4,399.4 KB` |
+| Zig `0.17.1` | `23.60 ms` | `35.62 MiB` | `173.3 ms` | `138.1 KB` |
+| C (`gcc -O3`) | `26.88 ms` | `35.38 MiB` | `75.4 ms` | `15.8 KB` |
+| C++20 (`g++ -O3`) | `26.99 ms` | `35.38 MiB` | `89.1 ms` | `15.8 KB` |
+| Go `1.27.4` | `29.34 ms` | `37.71 MiB` | `235.8 ms` | `2,320.7 KB` |
+| Node.js V8 | `34.62 ms` | `36.12 MiB` | JIT | `2.5 KB` |
+| Java 28 EA | `35.80 ms` | `111.07 MiB` | `570.5 ms` | `2.0 KB` |
+| Java 25 LTS | `36.37 ms` | `107.89 MiB` | `600.2 ms` | `2.0 KB` |
+| LuaJIT `2.1` | `59.81 ms` | `42.80 MiB` | JIT | — |
+| Python 3 (`heapq`) | `367.92 ms` | `106.75 MiB` | — | `0.9 KB` |
+
+¹ **Honest footnote (Dijkstra RSS):** Pran's `64.88 MiB` RSS vs `35.6 MiB` in Rust/Zig/C reflects using `i64` CSR arrays in the Pran fixture rather than `i32`/`u32`.
+
+## Pillar 3 — 500k Live 64B Objects + 5M Churn (`chk=125000250000`)
+
+| Runtime | Total Time | p99.9 Batch | Peak RSS | Safety Model |
+| :--- | :---: | :---: | :---: | :--- |
+| Zig `0.17.1` (Unsafe Pool) | `39.27 ms` | `21.7 µs` | `34.75 MiB` | Manual free-list (unsafe) |
+| **Pran (`Pool`)**² | **`172.04 ms`** | **`72.0 µs`** | **`39.50 MiB`** | **Generational (`uaf:-1, df:-1`)** |
+| C (`malloc`/`free`) | `226.00 ms` | `93.4 µs` | `42.00 MiB` | Manual unsafe |
+| Zig `0.17.1` (`malloc`/`free`) | `245.46 ms` | `70.4 µs` | `42.25 MiB` | Manual unsafe |
+| Java 28 EA (G1GC) | `266.92 ms` | `11,949 µs` | `294.4 MiB` | Tracing GC |
+| Java 25 LTS (G1GC) | `317.85 ms` | `14,009 µs` | `323.2 MiB` | Tracing GC |
+| Go `1.27.4` (GC) | `336.14 ms` | `4,466 µs` | `84.3 MiB` | Concurrent GC |
+| Rust `1.100.1` (`Box<Obj>`) | `550.03 ms` | `203.5 µs` | `42.4 MiB` | Ownership (`malloc`/`free`) |
+| Node.js V8 | `979.78 ms` | `20,101 µs` | `264.4 MiB` | Tracing GC |
+| LuaJIT `2.1` | `2,717.48 ms` | `44,023 µs` | `235.3 MiB` | Tracing GC |
+| Python 3 | `4,782.05 ms` | `1,391 µs` | `83.4 MiB` | Refcount + cycle GC |
+
+² **Honest footnote (Pool vs heap/GC):** Pran's built-in `Pool` is a safe generational arena compared here against standard heap allocation (`Box`/C `malloc`/Zig `malloc`), tracing GCs, and Zig's unsafe manual free-list. A Rust `slotmap`/arena crate sits in the same safe-pool tier.
+
+## Pillar 4 — 5M-Op 3-Phase Adaptive JIT + Live 256B GC Storm (`chk=124804036181`)
+
+| Runtime | Steady-State | Total Wall | p99 / p99.9 | GC Cycles | Peak RSS |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Pran AOT (`nogc`, upper bound) | `12.64 ms` | `13.6 ms` | `20.5 / 37.5 µs` | `0` | `5.75 MiB` |
+| Go `1.27.4` (Storm) | `27.82 ms` | `35.8 ms` | `113.8 / 329.9 µs` | `28` | `8.56 MiB` |
+| Java 25 ZGC (`-Xmx32m`) | `33.60 ms` | `228.3 ms` | `239.5 / 312.3 µs` | `69` | `75.03 MiB` |
+| **Pran JIT `LightConeODE`** | **`39.18 ms`** | **`43.6 ms`** | **`72.3 / 394.0 µs`** | `155` | **`5.75 MiB`** |
+| **Pran JIT `LindyCurve`** | **`41.91 ms`** | **`46.6 ms`** | **`56.5 / 640.7 µs`** | `166` | **`5.75 MiB`** |
+| Java 25 G1 (`-Xmx32m`) | `46.86 ms` | `198.8 ms` | `832.5 / 2,276 µs` | `25` | `60.51 MiB` |
+| **Pran JIT `Algorithm1`** | **`50.66 ms`** | **`55.4 ms`** | **`85.0 / 312.3 µs`** | `195` | **`5.75 MiB`** |
+| Node.js V8 (Storm) | `621.60 ms` | `909.0 ms` | `2,066 / 4,147 µs` | — | `55.21 MiB` |
+| LuaJIT `2.1` (Storm) | `701.93 ms` | `1,075.4 ms` | `1,598 / 2,466 µs` | — | `4.88 MiB` |
+
+Under `--bundle=jit-nogc`, `LightConeODE` executes in `38.27 ms` vs `39.18 ms` with the live GC storm active—proving the GC storm adds only **`0.91 ms`**.
+
+## Real-World — 32-Client Concurrent HTTP/1.1 KV Server (3-Trial Median, `0` Errors)
+
+| Server | Architecture | Throughput | p99 | Peak RSS | Binary |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| Zig `0.17.1` | Blocking 32T | `253,734 req/s` | `219.6 µs` | `9.00 MiB` | `138.4 KB` |
+| **Pran JIT (`jit-nogc`)** | Blocking 32T | **`222,074 req/s`** *(peak 239.4k)* | `276.2 µs` | `4.53 MiB` | JIT |
+| **Pran AOT (`nogc`)**³ | Blocking 32T | **`217,174 req/s`** *(peak 232.5k)* | **`243.3 µs`** | **`1.09 MiB`** | **`41.5 KB`** |
+| Rust `1.100.1` (`std`) | Blocking 32T | `216,070 req/s` | `287.4 µs` | `1.24 MiB` | `4,455.0 KB` |
+| Go `1.27.4` (`net/http`)³ | Goroutines | `128,988 req/s` | `7,201 µs` | `12.15 MiB` | `8,510.0 KB` |
+| Java 28 EA (`VThreads`)³ | Virtual Threads | `36,395 req/s` | `2,655 µs` | `106.8 MiB` | `1.9 KB` |
+| Java 25 LTS (`VThreads`)³ | Virtual Threads | `25,121 req/s` | `4,661 µs` | `172.9 MiB` | `1.9 KB` |
+
+³ **Honest footnote (HTTP stack scope):** Zig, Pran, and Rust `std` run minimal raw-TCP HTTP/1.1 handlers (apples-to-apples), while Go `net/http` and Java VThreads include full standard-library HTTP routing and parsing stacks.
+
+## Additional Verified Benchmarks & Torture20
+
+- **Torture20 (`scripts/run_torture20.sh`):** `19/20` full AOT+JIT parity + `T10` JIT-only (`100%` applicable pass). Flat **`5.25 MiB` RSS** across `500k` `alloc_bytes`/`free_bytes`, `200k` `Pool` churn, and `2,000` `PureEager` JIT evictions.
+- **Adaptive Laws Demo (`examples/adaptive_jit/adaptive_laws_jit.pran`):** `Algorithm1` (`1.28 ms`), `LightConeODE` (`1.49 ms`, `post_freeze=0`), and `LindyCurve` (`2.31 ms`) all achieve **`6` compiles & `0` evictions** vs `PureEager` (`284.8 ms`, `3,099` evictions), checksum `4298474800`.
+- **WASM Micro-Kernel (`examples/targets/wasm_particles.pran`):** **`984 bytes` (`0.96 KB`)**.
+- **`pjson` (`--bundle=nogc`):** `32.4 KB` binary, `0` GC symbols, `730–847 MB/s` scan (`38.6×` streaming `jq`, `25.6×` Python 3 on 500k JSONL rows)⁴.
+
+⁴ **Honest footnote (`pjson`):** `pjson` is a schema-specialized zero-copy byte scanner (`examples/systems/pjson.pran`), not a general-purpose dynamic DOM JSON parser.
+
+---
+
+## Honest v0.2.0 Limits & v0.3 Roadmap
+
+Pran v0.2.0 prioritizes architectural soundness, verified parity, and zero-Cargo distribution. Here is what is intentionally **not** in v0.2.0 yet:
+
+| Area | Current Status (v0.2.0) | Planned for v0.3 |
+| :--- | :--- | :--- |
+| Language features | No `async`/`await`, no traits/interfaces, no closures/lambdas, no macros, no `'a` lifetimes | Evaluate traits & generic `Vec[T]` in `PIR` *(Planned for v0.3)* |
+| Package registry | Embedded `stdlib/` + local multi-file `use` imports (no `pran add`) | Project manifest & package tooling *(Planned for v0.3)* |
+| `Pool` performance | Generational safety via C runtime calls (`172.04 ms`) | Inline generational checks directly in LLVM IR *(Planned for v0.3)* |
+| Windows AOT driver | Native JIT/PIR/check/fmt/lsp/serve work zero-GCC; AOT uses WSL2/Linux LLVM | Auto-detect Windows `clang`/`lld-link` *(Planned for v0.3)* |
+| GPU targets | PTX & AMDGPU kernel module emission (`.ptx` / `.s`) | Unified host launcher & buffer API *(Planned for v0.3)* |
+| Debugging & LSP | `@replay` snapshots + live `E01xx` diagnostics in `pran lsp` | DWARF `-g` debug info, LSP hover & go-to-def *(Planned for v0.3)* |
+| Benchmarks | Reproducible `scripts/repro_benchmarks.sh` + Xeon dossier | Expand Torture20 to floats, structs & multithreaded stress *(Planned for v0.3)* |
+
+---

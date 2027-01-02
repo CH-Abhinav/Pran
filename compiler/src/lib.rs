@@ -383,12 +383,12 @@ fn cmd_new(name: &str) -> Result<(), String> {
     fs::create_dir_all(&src_dir)
         .map_err(|e| format!("failed to create project directory '{}': {}", name, e))?;
     let toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[build]\nbundle = \"aot\"\n",
+        "[package]\nname = \"{}\"\nversion = \"0.2.0\"\nedition = \"2021\"\n\n[build]\nbundle = \"aot\"\n",
         root.file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("pran_app")
     );
-    let main_pran = "// Entry point for Pran v0.1 project\n\npfun add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\nfun main() {\n    let total = add(20, 22)\n    println(\"Hello from Pran! total = {total}\")\n}\n";
+    let main_pran = "// Entry point for Pran v0.2.0 project\n\nuse core.vec\n\npfun add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\npfun(io) main() {\n    let v = VecI64()\n    v.push(20)\n    v.push(22)\n    let total = add(v.get(0), v.get(1))\n    println(\"Hello from Pran v0.2.0! total = {total}\")\n    v.free()\n}\n";
     fs::write(root.join("pran.toml"), toml)
         .map_err(|e| format!("failed to write pran.toml: {}", e))?;
     fs::write(src_dir.join("main.pran"), main_pran)

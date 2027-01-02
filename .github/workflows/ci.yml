@@ -45,6 +45,11 @@ jobs:
       - name: Run Rust compiler unit tests
         run: cargo test --release
 
+      - name: Verify Book/README snippets and build docs + llms*.txt
+        run: |
+          python3 scripts/verify_book_snippets.py
+          python3 scripts/build_docs.py
+
       - name: Run pran test & fmt --check smoke test
         run: |
           ./target/release/pran test

@@ -15,4 +15,5 @@
 *.jar
 *.class
 /tmp/
+/web/book/
 .DS_Store

@@ -27,12 +27,16 @@ jobs:
       - name: Install LLVM & LLD for WASM target
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends llvm lld gcc
-      - name: Build pran and compile web/particles.wasm
+          sudo apt-get install -y --no-install-recommends llvm lld gcc python3
+      - name: Build pran, compile WASM modules, and build The Pran Book + llms*.txt
         run: |
           cargo build --release --bin pran
           ./target/release/pran build examples/targets/wasm_particles.pran --target=wasm -o web/particles.wasm
-          ls -lh web/particles.wasm web/install.sh web/install.ps1
+          ./target/release/pran build web/site.pran --target=wasm -o web/site.wasm
+          python3 scripts/build_docs.py
+          python3 scripts/verify_book_snippets.py
+          ls -lh web/particles.wasm web/site.wasm web/llms.txt web/llms-full.txt web/install.sh web/install.ps1
+          ls web/book/*.html | wc -l
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web

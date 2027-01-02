@@ -1,0 +1,13 @@
+[book]
+title = "The Pran Programming Language"
+authors = ["CH-Abhinav"]
+description = "Official guide to Pran v0.2.0 — GC ergonomics on the control plane, verified zero-GC buckets on the data plane, unified PIR, and adaptive JIT laws."
+language = "en"
+multilingual = false
+src = "src"
+
+[output.html]
+default-theme = "coal"
+preferred-dark-theme = "coal"
+git-repository-url = "https://github.com/CH-Abhinav/Pran"
+site-url = "https://ch-abhinav.github.io/Pran/book/"

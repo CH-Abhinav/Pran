@@ -1,0 +1,393 @@
+// web/site.pran — Pure freestanding Pran WebAssembly engine for ch-abhinav.github.io/Pran/
+// ZERO libc/libm imports: all transcendental math is implemented in pure pfun.
+// Build: pran build web/site.pran --target=wasm -o web/site.wasm
+// Heap layout (safe offset above WASM stack):
+//   MAX_N = 50000 particles (4 f32 arrays * 200,000 B = 800,000 B)
+//   px: 65536, py: 265536, vx: 465536, vy: 665536 (fits in 865,536 B / 14 pages)
+
+pfun abs_f64(x: f64) -> f64 {
+    if x < 0.0 { 0.0 - x } else { x }
+}
+
+pfun clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    x
+}
+
+pfun sqrt_f64(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    var m = x
+    var scale: f64 = 1.0
+    var guard: i32 = 0
+    while m >= 4.0 && guard < 120 {
+        m = m * 0.25
+        scale = scale * 2.0
+        guard += 1
+    }
+    while m < 0.25 && guard < 240 {
+        m = m * 4.0
+        scale = scale * 0.5
+        guard += 1
+    }
+    var y = 0.5 * (m + 1.0)
+    var i: i32 = 0
+    while i < 10 {
+        y = 0.5 * (y + m / y)
+        i += 1
+    }
+    y * scale
+}
+
+pfun ln_f64(x: f64) -> f64 {
+    if x <= 0.0 { return -1000000.0 }
+    let ln2 = 0.6931471805599453
+    var m = x
+    var k: i32 = 0
+    while m > 1.4142135623730951 && k < 200 {
+        m = m * 0.5
+        k += 1
+    }
+    while m < 0.7071067811865476 && k > -200 {
+        m = m * 2.0
+        k -= 1
+    }
+    let t = (m - 1.0) / (m + 1.0)
+    let t2 = t * t
+    var term = t
+    var sum = t
+    var d: i32 = 3
+    while d <= 19 {
+        term = term * t2
+        sum = sum + term / (d as f64)
+        d += 2
+    }
+    2.0 * sum + (k as f64) * ln2
+}
+
+pfun exp_f64(x: f64) -> f64 {
+    if x > 80.0 { return 55406223843935100000000000000000000.0 }
+    if x < -80.0 { return 0.0 }
+    let ln2 = 0.6931471805599453
+    let kf = x / ln2
+    var k: i32 = kf as i32
+    let r = x - (k as f64) * ln2
+    var term: f64 = 1.0
+    var sum: f64 = 1.0
+    var i: i32 = 1
+    while i <= 14 {
+        term = term * r / (i as f64)
+        sum = sum + term
+        i += 1
+    }
+    var out = sum
+    if k > 0 {
+        var j: i32 = 0
+        while j < k {
+            out = out * 2.0
+            j += 1
+        }
+    } else {
+        var j: i32 = 0
+        let nk = 0 - k
+        while j < nk {
+            out = out * 0.5
+            j += 1
+        }
+    }
+    out
+}
+
+pfun pow_f64(a: f64, b: f64) -> f64 {
+    if a <= 0.0 { return 0.0 }
+    if abs_f64(b) < 0.000000000001 { return 1.0 }
+    exp_f64(b * ln_f64(a))
+}
+
+pfun atan_f64(x: f64) -> f64 {
+    let pi2 = 1.5707963267948966
+    var neg: i32 = 0
+    var v = x
+    if v < 0.0 {
+        neg = 1
+        v = 0.0 - v
+    }
+    var inv: i32 = 0
+    if v > 1.0 {
+        inv = 1
+        v = 1.0 / v
+    }
+    // Two half-angle reductions keep |u| <= tan(pi/16) < 0.20
+    var u = v / (1.0 + sqrt_f64(1.0 + v * v))
+    u = u / (1.0 + sqrt_f64(1.0 + u * u))
+    let u2 = u * u
+    var term = u
+    var sum = u
+    var sign: f64 = -1.0
+    var d: i32 = 3
+    while d <= 15 {
+        term = term * u2
+        sum = sum + sign * term / (d as f64)
+        sign = 0.0 - sign
+        d += 2
+    }
+    var res = sum * 4.0
+    if inv == 1 { res = pi2 - res }
+    if neg == 1 { res = 0.0 - res }
+    res
+}
+
+// ── 1. 50,000-Particle SoA Physics Engine (Linear Memory Heap @ 65536) ──
+
+@wasm
+@export_c
+pub pfun site_particles_x_ptr() -> i32 { 65536 }
+
+@wasm
+@export_c
+pub pfun site_particles_y_ptr() -> i32 { 265536 }
+
+@wasm
+@export_c
+pub pfun site_particles_vx_ptr() -> i32 { 465536 }
+
+pfun lcg_next(state: i32) -> i32 {
+    state * 1664525 + 1013904223
+}
+
+@wasm
+@export_c
+pub pfun site_particles_init(n: i32, seed: i32) -> i32 {
+    var count = n
+    if count > 50000 { count = 50000 }
+    if count < 0 { count = 0 }
+    let px = (65536 as i64) as ptr
+    let py = (265536 as i64) as ptr
+    let vx = (465536 as i64) as ptr
+    let vy = (665536 as i64) as ptr
+    var st = seed
+    var i: i32 = 0
+    while i < count {
+        st = lcg_next(st)
+        let r1 = ((st >> 8) & 65535) as f32 / 65535.0f32
+        st = lcg_next(st)
+        let r2 = ((st >> 8) & 65535) as f32 / 65535.0f32
+        st = lcg_next(st)
+        let r3 = (((st >> 8) & 65535) as f32 / 65535.0f32) - 0.5f32
+        st = lcg_next(st)
+        let r4 = (((st >> 8) & 65535) as f32 / 65535.0f32) - 0.5f32
+        mem_store_f32(px, i, r1)
+        mem_store_f32(py, i, r2)
+        mem_store_f32(vx, i, r3 * 0.16f32)
+        mem_store_f32(vy, i, r4 * 0.16f32)
+        i += 1
+    }
+    count
+}
+
+@wasm
+@export_c
+pub pfun site_particles_step(n: i32, dt: f32, mouse_x: f32, mouse_y: f32, attract: i32) -> f32 {
+    var count = n
+    if count > 50000 { count = 50000 }
+    let px = (65536 as i64) as ptr
+    let py = (265536 as i64) as ptr
+    let vx = (465536 as i64) as ptr
+    let vy = (665536 as i64) as ptr
+    let pull = if attract != 0 { 0.48f32 } else { 0.14f32 }
+    var checksum: f32 = 0.0f32
+    var i: i32 = 0
+    while i < count {
+        let x = mem_load_f32(px, i)
+        let y = mem_load_f32(py, i)
+        var uvx = mem_load_f32(vx, i)
+        var uvy = mem_load_f32(vy, i)
+
+        let dx = mouse_x - x
+        let dy = mouse_y - y
+        let dist2 = dx * dx + dy * dy + 0.018f32
+        let inv = pull / dist2
+        // Tangential swirl + radial gravity
+        let swirl = if attract != 0 { 0.055f32 } else { 0.018f32 }
+        uvx = (uvx + (dx * inv - dy * swirl / dist2) * dt) * 0.992f32
+        uvy = (uvy + (dy * inv + dx * swirl / dist2) * dt) * 0.992f32
+
+        var nx = x + uvx * dt
+        var ny = y + uvy * dt
+        if nx < 0.0f32 {
+            nx = 0.0f32
+            uvx = 0.0f32 - uvx * 0.82f32
+        }
+        if nx > 1.0f32 {
+            nx = 1.0f32
+            uvx = 0.0f32 - uvx * 0.82f32
+        }
+        if ny < 0.0f32 {
+            ny = 0.0f32
+            uvy = 0.0f32 - uvy * 0.82f32
+        }
+        if ny > 1.0f32 {
+            ny = 1.0f32
+            uvy = 0.0f32 - uvy * 0.82f32
+        }
+
+        mem_store_f32(px, i, nx)
+        mem_store_f32(py, i, ny)
+        mem_store_f32(vx, i, uvx)
+        mem_store_f32(vy, i, uvy)
+        checksum = checksum + nx + ny
+        i += 1
+    }
+    checksum
+}
+
+// ── 2. Theorem 1.0 — Continuous Zipf(s) Proportion Law S(phi) ──
+
+pfun zipf_coverage(s: f64, phi: f64) -> f64 {
+    let p = clamp_f64(phi, 0.0, 1.0)
+    if p <= 0.0 { return 0.0 }
+    if p >= 1.0 { return 1.0 }
+    let eps = 0.005
+    if abs_f64(s - 1.0) < 0.001 {
+        return ln_f64((p + eps) / eps) / ln_f64((1.0 + eps) / eps)
+    }
+    let e = 1.0 - s
+    let num = pow_f64(p + eps, e) - pow_f64(eps, e)
+    let den = pow_f64(1.0 + eps, e) - pow_f64(eps, e)
+    clamp_f64(num / den, 0.0, 1.0)
+}
+
+@wasm
+@export_c
+pub pfun site_sphi_eval(s: f64, s0: f64, rho: f64, k_cat: f64, phi: f64) -> f64 {
+    let p = clamp_f64(phi, 0.0, 1.0)
+    let cov = zipf_coverage(s, p)
+    let denom = cov / s0 + (1.0 - cov) + rho * p + k_cat * p * p
+    if denom <= 0.000001 { return 1.0 }
+    1.0 / denom
+}
+
+@wasm
+@export_c
+pub pfun site_sphi_eager(s: f64, s0: f64, rho: f64, k_cat: f64) -> f64 {
+    site_sphi_eval(s, s0, rho, k_cat, 1.0)
+}
+
+@wasm
+@export_c
+pub pfun site_sphi_opt_phi(s: f64, s0: f64, rho: f64, k_cat: f64) -> f64 {
+    var best_phi: f64 = 0.0
+    var best_val: f64 = site_sphi_eval(s, s0, rho, k_cat, 0.0)
+    var i: i32 = 1
+    while i <= 200 {
+        let p = (i as f64) / 200.0
+        let v = site_sphi_eval(s, s0, rho, k_cat, p)
+        if v > best_val {
+            best_val = v
+            best_phi = p
+        }
+        i += 1
+    }
+    best_phi
+}
+
+// ── 3. Theorem L1 — Computational Light Cone & Event-Horizon Freeze ──
+
+pfun bcrit_residual(s: f64, b: f64) -> f64 {
+    let alpha = 1.0 / s
+    if abs_f64(alpha - 1.0) < 0.0001 {
+        return (b - 1.0) - ln_f64(b) * b * 0.5
+    }
+    let lhs = (alpha - 1.0) * (b - 1.0) * (pow_f64(b, alpha) - 1.0)
+    let rhs = alpha * b * (pow_f64(b, alpha - 1.0) - 1.0)
+    lhs - rhs
+}
+
+@wasm
+@export_c
+pub pfun site_bcrit(s: f64) -> f64 {
+    let sc = clamp_f64(s, 0.2, 0.95)
+    if abs_f64(sc - 0.5) < 0.0001 {
+        return 1.0 + sqrt_f64(2.0)
+    }
+    var lo: f64 = 1.05
+    var hi: f64 = 12.0
+    var i: i32 = 0
+    while i < 50 {
+        let mid = 0.5 * (lo + hi)
+        if bcrit_residual(sc, mid) < 0.0 {
+            lo = mid
+        } else {
+            hi = mid
+        }
+        i += 1
+    }
+    0.5 * (lo + hi)
+}
+
+pfun lightcone_ln_b_half(eta: f64) -> f64 {
+    let ec = clamp_f64(eta, 0.250001, 0.999999)
+    let sq1 = sqrt_f64(1.0 - ec)
+    let sq4 = sqrt_f64(4.0 * ec - 1.0)
+    let t1 = 0.5 * ln_f64((2.0 + ec) / (ec * (1.0 - sq1)))
+    let t2 = (1.0 / sq4) * (atan_f64((1.0 - ec) / sq4) - atan_f64((1.0 - 2.0 * sq1) / sq4))
+    t1 + t2
+}
+
+@wasm
+@export_c
+pub pfun site_lightcone_eta(s: f64, b: f64) -> f64 {
+    let sc = clamp_f64(s, 0.2, 0.95)
+    let bc = clamp_f64(b, 1.01, 50.0)
+    let bcrit = site_bcrit(sc)
+    if bc <= bcrit {
+        let alpha = 1.0 / sc
+        let num = alpha * bc * (pow_f64(bc, alpha - 1.0) - 1.0)
+        let den = (bc - 1.0) * (pow_f64(bc, alpha) - 1.0)
+        if abs_f64(sc - 0.5) < 0.0001 {
+            return (4.0 * bc) / ((bc + 1.0) * (bc + 1.0))
+        }
+        return clamp_f64(num / den, 0.1, 1.0)
+    }
+    // Exact Regime II inverse at s = 0.5 (smoothly scaled by skew factor for explorer)
+    let target_ln = ln_f64(bc * (bcrit / 2.4142135623730951))
+    var lo: f64 = 0.25005
+    var hi: f64 = 0.9995
+    var i: i32 = 0
+    while i < 48 {
+        let mid = 0.5 * (lo + hi)
+        if lightcone_ln_b_half(mid) > target_ln {
+            lo = mid
+        } else {
+            hi = mid
+        }
+        i += 1
+    }
+    0.5 * (lo + hi)
+}
+
+@wasm
+@export_c
+pub pfun site_lightcone_tstop(s: f64, b: f64) -> f64 {
+    let sc = clamp_f64(s, 0.2, 0.95)
+    let bc = clamp_f64(b, 1.01, 50.0)
+    let bcrit = site_bcrit(sc)
+    if bc <= bcrit {
+        return 0.0
+    }
+    let eta = site_lightcone_eta(sc, bc)
+    let y1 = 1.0 / eta - 0.5
+    if y1 <= 0.000001 { return 0.0 }
+    bc / (1.0 + 1.0 / y1)
+}
+
+// ── 4. Theorem D3 — Universal s-Independent Lindy Curve ──
+
+@wasm
+@export_c
+pub pfun site_lindy_threshold(gamma: f64, theta: f64, t0: f64, age: f64) -> f64 {
+    let a = if age < 0.0 { 0.0 } else { age }
+    let den = t0 + a
+    if den <= 0.000001 { return 0.0 }
+    return (gamma * theta * a) / den
+}
