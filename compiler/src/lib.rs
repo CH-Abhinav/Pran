@@ -52,7 +52,7 @@ fn parse_cli() -> Result<Cli, String> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
         return Err(
-            "usage: pran <new|test|build|run|check> [args...] [--json] [--bundle=aot|nogc|jit|jit-nogc] [--no-gc] [--dev|--release] [--fast-math] [--emit=llvm|ast] [--target=wasm|gpu|amdgpu] [--lib] [-o <path>] [--link <file.c>] [-- <args>]"
+            "usage: pran <new|test|build|run|check> [args...] [--json] [--bundle=aot|nogc|jit|jit-nogc] [--no-gc] [--dev|--release] [--fast-math] [--emit=pir|llvm|ast] [--target=wasm|gpu|amdgpu] [--lib] [-o <path>] [--link <file.c>] [-- <args>]"
                 .to_string(),
         );
     }
@@ -63,7 +63,7 @@ fn parse_cli() -> Result<Cli, String> {
     }
     if cmd == "--help" || cmd == "-h" || cmd == "help" {
         println!(
-            "pran {} — two-tier systems programming language\n\nusage: pran <new|test|build|run|check|fmt|lsp|serve> [args...]\n\noptions:\n  --bundle=aot|nogc|jit|jit-nogc   select runtime/execution tier\n  --dev | --release                debug checks or release optimization\n  --target=wasm|gpu|amdgpu         cross-compile target\n  --lib                            build shared C-ABI library + header\n  --emit=llvm|ast                  inspect compiler IR or AST\n  --json                           machine-readable diagnostics\n  -o <path>                        output artifact path\n  --link <file.c>                  link extra C source/object\n  -V, --version                    print version",
+            "pran {} — two-tier systems programming language\n\nusage: pran <new|test|build|run|check|fmt|lsp|serve> [args...]\n\noptions:\n  --bundle=aot|nogc|jit|jit-nogc   select runtime/execution tier\n  --dev | --release                debug checks or release optimization\n  --target=wasm|gpu|amdgpu         cross-compile target\n  --lib                            build shared C-ABI library + header\n  --emit=pir|llvm|ast              inspect compiler IR or AST\n  --json                           machine-readable diagnostics\n  -o <path>                        output artifact path\n  --link <file.c>                  link extra C source/object\n  -V, --version                    print version",
             env!("CARGO_PKG_VERSION")
         );
         process::exit(0);
@@ -91,7 +91,7 @@ fn parse_cli() -> Result<Cli, String> {
     }
     if args.len() < 2 {
         return Err(
-            "usage: pran <new|test|build|run|check> <path|name> [--json] [--bundle=aot|nogc|jit|jit-nogc] [--no-gc] [--dev|--release] [--fast-math] [--emit=llvm|ast] [--target=wasm|gpu|amdgpu] [--lib] [-o <path>] [--link <file.c>] [-- <args>]"
+            "usage: pran <new|test|build|run|check> <path|name> [--json] [--bundle=aot|nogc|jit|jit-nogc] [--no-gc] [--dev|--release] [--fast-math] [--emit=pir|llvm|ast] [--target=wasm|gpu|amdgpu] [--lib] [-o <path>] [--link <file.c>] [-- <args>]"
                 .to_string(),
         );
     }

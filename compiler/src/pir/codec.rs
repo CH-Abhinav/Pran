@@ -248,6 +248,7 @@ fn fmt_inst(inst: &PirInst) -> String {
         PirInst::BoundsCheck { idx, len } => format!("BCHK {} {}", idx.0, len.0),
         PirInst::SoaAlloc { dst, struct_name, len, is_bucket } => format!("SOA {} {} {} {}", dst.0, struct_name, len.0, if *is_bucket { 1 } else { 0 }),
         PirInst::SoaColPtr { dst, slab, struct_name, field_idx } => format!("SOACOL {} {} {} {}", dst.0, slab.0, struct_name, field_idx),
+        PirInst::SoaLen { dst, slab, struct_name } => format!("SOALEN {} {} {}", dst.0, slab.0, struct_name),
         PirInst::BucketMark { dst } => format!("BMARK {}", dst.0),
         PirInst::BucketReset { mark } => format!("BRESET {}", mark.0),
         PirInst::BucketAlloc { dst, bytes, static_bytes } => {
@@ -568,6 +569,7 @@ fn parse_inst(s: &str) -> Result<PirInst, String> {
         "BCHK" => PirInst::BoundsCheck { idx: ValueId(pu32(p[1])?), len: ValueId(pu32(p[2])?) },
         "SOA" => PirInst::SoaAlloc { dst: ValueId(pu32(p[1])?), struct_name: p[2].to_string(), len: ValueId(pu32(p[3])?), is_bucket: p[4] == "1" },
         "SOACOL" => PirInst::SoaColPtr { dst: ValueId(pu32(p[1])?), slab: ValueId(pu32(p[2])?), struct_name: p[3].to_string(), field_idx: pu32(p[4])? },
+        "SOALEN" => PirInst::SoaLen { dst: ValueId(pu32(p[1])?), slab: ValueId(pu32(p[2])?), struct_name: p[3].to_string() },
         "BMARK" => PirInst::BucketMark { dst: ValueId(pu32(p[1])?) },
         "BRESET" => PirInst::BucketReset { mark: ValueId(pu32(p[1])?) },
         "BALLOC" => PirInst::BucketAlloc {

@@ -787,6 +787,12 @@ fn compile_pir_func(
                     let cp = fb.ins().load(types::I64, MemFlags::new(), sp, (*field_idx as i32) * 8);
                     vals.insert(dst.0, cp);
                 }
+                PirInst::SoaLen { dst, slab, struct_name } => {
+                    let sp = get_v(&vals, *slab, &mut fb);
+                    let nfields = pir.structs.get(struct_name).map(|s| s.fields.len()).unwrap_or(1);
+                    let lv = fb.ins().load(types::I64, MemFlags::new(), sp, (nfields as i32) * 8);
+                    vals.insert(dst.0, lv);
+                }
                 PirInst::BucketMark { dst } => {
                     let v = call_rt(&mut fb, module, "pran_bucket_mark", &[], &PirType::I64)?.unwrap();
                     vals.insert(dst.0, v);

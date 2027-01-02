@@ -1,4 +1,4 @@
-# `stdlib/std/`
+# `stdlib/std/` (11 Embedded OS & Concurrency Modules)
 
-Scaffold for Pran v0.2.0 **Sprint 2.2** standard library modules (`fun` + `pfun(io)`):
-`io.pran`, `fs.pran`, `net.pran`, `thread.pran`, `time.pran`, `env.pran`.
+Portable modules backed by thin C11 shims in `runtime/pran_rt.c` (`_WIN32` & POSIX):
+`env.pran`, `time.pran`, `io.pran`, `fs.pran`, `path.pran`, `net.pran`, `thread.pran`, `sync.pran` (`Mutex`), `channel.pran` (`Channel`), `process.pran`, `log.pran`.

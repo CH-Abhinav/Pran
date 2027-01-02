@@ -256,9 +256,10 @@ def markdown_to_html(md: str) -> tuple[str, list[tuple[int, str, str]], str]:
                 r = r.strip()
                 if r.startswith("|"):
                     r = r[1:]
-                if r.endswith("|"):
+                if r.endswith("|") and not r.endswith(r"\|"):
                     r = r[:-1]
-                return [c.strip() for c in r.split("|")]
+                # Split on unescaped pipes only (preserve \| inside CLI tables/flags)
+                return [c.replace(r"\|", "|").strip() for c in re.split(r'(?<!\\)\|', r)]
 
             headers = split_row(line)
             aligns = []

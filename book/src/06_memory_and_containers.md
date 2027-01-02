@@ -90,7 +90,7 @@ pfun(io) main() {
 Output:
 
 ```text
-live=1234 freed=1 uaf=-1 df=-1
+live=1234 freed=0 uaf=-1 df=-1
 ```
 
 On the 500k-live / 5M-churn Xeon benchmark, `Pool` finishes in **`172.04 ms`** (`p99.9 72.0 µs`, `39.5 MiB` RSS)—faster than C `malloc` (`226.0 ms`), Zig `malloc` (`245.5 ms`), and Rust `Box<Obj>` (`550.0 ms`), with `166×–611×` lower `p99.9` latency than Java G1, Node V8, and LuaJIT!

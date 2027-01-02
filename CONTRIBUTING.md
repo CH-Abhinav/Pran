@@ -19,11 +19,17 @@ Thanks for checking out Pran! The entire compiler + runtime + adaptive engine is
        ▼
   compiler/src/frontend/sema.rs    Static soundness verifier (E0101–E0112), @checkfree, @gpu, linear moves
        │                            └─ compiler/src/backend/jvm_lift.rs (pure-leaf JVM .class/.jar verifier & lifter)
+       ▼
+  compiler/src/pir/                Unified strongly typed Pran IR (PRAN_PIR_V1)
+  ├── ir.rs                        PirModule, PirType, PirFnMeta, typed slot + SSA PirInst
+  ├── lower.rs                     Single AST -> PIR lowering
+  ├── verify.rs                    Independent IR-level pfun proof verifier
+  └── codec.rs                     PRAN_PIR_V1 text codec + FNV-1a integrity checksum
        │
-       ├──► compiler/src/backend/llvm.rs       LLVM IR AOT (--bundle=aot|nogc, wasm, nvptx, amdgpu, --lib)
+       ├──► compiler/src/backend/llvm_pir.rs      LLVM IR AOT (--bundle=aot|nogc, wasm, nvptx, amdgpu, --lib)
        │         └─ links prebuilt libpran_rt_*.{a,lib} (fallback: embedded runtime/pran_rt.c + pran_rt.h)
        │
-       └──► compiler/src/backend/cranelift.rs  Cranelift 0.116 JIT (--bundle=jit|jit-nogc)
+       └──► compiler/src/backend/cranelift_pir.rs Cranelift 0.116 JIT (--bundle=jit|jit-nogc, .pir)
                  ├─ loads prebuilt {libpran_rt_*.so,pran_rt_*.dll,libpran_rt_*.dylib} (zero gcc!)
                  └─ compiler/src/runtime_laws/adaptive.rs  (Algorithm1, ShadowTax, LightConeODE, Lindy)
 

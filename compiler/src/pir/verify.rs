@@ -181,6 +181,10 @@ pub fn verify_module(module: &PirModule) -> Result<(), String> {
                         check_val(*dst)?;
                         check_val(*slab)?;
                     }
+                    PirInst::SoaLen { dst, slab, .. } => {
+                        check_val(*dst)?;
+                        check_val(*slab)?;
+                    }
                     PirInst::BucketReset { mark } => check_val(*mark)?,
                     PirInst::BucketAlloc { dst, bytes, static_bytes } => {
                         check_val(*dst)?;

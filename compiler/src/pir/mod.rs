@@ -179,4 +179,181 @@ mod tests {
         let pir = build_pir(src, true);
         assert!(pir.get_fn("chain").is_some());
     }
+
+    fn assert_ll_ir_sane(label: &str, ir: &str) {
+        use std::collections::HashSet;
+        assert!(
+            !ir.contains("sext i1 "),
+            "[{}] forbidden `sext i1` found (must use `zext i1`)",
+            label
+        );
+        // Validate per-function that every used `%tN` is defined in the same function
+        let mut cur_fn: Option<String> = None;
+        let mut defined: HashSet<String> = HashSet::new();
+        let mut used: Vec<(String, String)> = Vec::new();
+        for line in ir.lines() {
+            let s = line.trim();
+            if let Some(rest) = s.strip_prefix("define ") {
+                if let Some(at) = rest.find('@') {
+                    let end = rest[at..].find('(').unwrap_or(rest.len() - at);
+                    cur_fn = Some(rest[at..at + end].to_string());
+                    defined.clear();
+                    used.clear();
+                }
+                continue;
+            }
+            if cur_fn.is_some() && s == "}" {
+                let fname = cur_fn.take().unwrap();
+                for (u, ctx) in &used {
+                    assert!(
+                        defined.contains(u),
+                        "[{}] undefined SSA `{}` in {} -> `{}`",
+                        label,
+                        u,
+                        fname,
+                        ctx
+                    );
+                }
+                continue;
+            }
+            if cur_fn.is_none() {
+                continue;
+            }
+            let rhs = if let Some((lhs, r)) = s.split_once(" = ") {
+                let lhs = lhs.trim();
+                if lhs.starts_with("%t") {
+                    defined.insert(lhs.to_string());
+                }
+                r
+            } else {
+                s
+            };
+            // Collect all `%t<digits>` tokens on RHS
+            let bytes = rhs.as_bytes();
+            let mut i = 0;
+            while i + 2 < bytes.len() {
+                if bytes[i] == b'%' && bytes[i + 1] == b't' && bytes[i + 2].is_ascii_digit() {
+                    let mut j = i + 2;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    used.push((rhs[i..j].to_string(), s.to_string()));
+                    i = j;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    fn emit_file_ll(rel: &str, opts: &crate::backend::llvm::CodegenOpts) -> String {
+        use std::path::Path;
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let full = repo_root.join(rel);
+        let src = std::fs::read_to_string(&full)
+            .unwrap_or_else(|e| panic!("failed reading {}: {}", full.display(), e));
+        let src_dir = full.parent().unwrap().to_string_lossy().to_string();
+        let ast = parser::Parser::parse_str(&src)
+            .unwrap_or_else(|e| panic!("parse {}: {}", rel, e));
+        let ast = modules::resolve_program(ast, &src_dir)
+            .unwrap_or_else(|e| panic!("modules {}: {}", rel, e));
+        let mono = mono::monomorphize(ast)
+            .unwrap_or_else(|e| panic!("mono {}: {}", rel, e));
+        sema::check_program(
+            &mono,
+            &sema::SemaOptions {
+                no_gc: opts.no_gc,
+                target_gpu: matches!(opts.target, crate::backend::llvm::TargetKind::Nvptx | crate::backend::llvm::TargetKind::Amdgpu),
+                source_dir: src_dir,
+            },
+        )
+        .unwrap_or_else(|e| panic!("sema {}: {}", rel, e));
+        let pir = lower_program(&mono, opts.dev)
+            .unwrap_or_else(|e| panic!("pir lower {}: {}", rel, e));
+        verify::verify_module(&pir)
+            .unwrap_or_else(|e| panic!("pir verify {}: {}", rel, e));
+        let (ll, _) = crate::backend::llvm_pir::emit_llvm_from_pir(&pir, &[], opts)
+            .unwrap_or_else(|e| panic!("llvm_pir {}: {}", rel, e));
+        assert_ll_ir_sane(rel, &ll);
+        ll
+    }
+
+    #[test]
+    fn test_llvm_pir_full_examples_ir_sanity() {
+        use crate::backend::llvm::{CodegenOpts, TargetKind};
+        let nogc = CodegenOpts { target: TargetKind::Native, no_gc: true, dev: false, fast_math: false, is_lib: false };
+        let aot_dev = CodegenOpts { target: TargetKind::Native, no_gc: false, dev: true, fast_math: false, is_lib: false };
+        let aot = CodegenOpts { target: TargetKind::Native, no_gc: false, dev: false, fast_math: false, is_lib: false };
+
+        // 1. ergonomic_demo.pran: verify Rng__next mutates %p0 in place (no memcpy into dead local)
+        let ergo = emit_file_ll("examples/basics/ergonomic_demo.pran", &nogc);
+        let rng_next_start = ergo.find("define i64 @Rng__next(").expect("Rng__next present");
+        let rng_next_end = ergo[rng_next_start..].find("\n}\n").unwrap() + rng_next_start;
+        let rng_next_body = &ergo[rng_next_start..rng_next_end];
+        assert!(
+            !rng_next_body.contains("call void @llvm.memcpy"),
+            "Rng__next must mutate mut self (%p0) in place, not memcpy to a local copy:\n{}",
+            rng_next_body
+        );
+        assert!(rng_next_body.contains("getelementptr i8, ptr %p0"), "Rng__next must access %p0 directly");
+
+        // 2. stdlib_tour.pran
+        let tour = emit_file_ll("examples/systems/stdlib_tour.pran", &nogc);
+        assert!(tour.contains("@pran_fs_write_string"));
+
+        // 3. world_sim.pran (--dev): SoaAlloc, SoaLen, wind_bias (ptr, i64), lie detector
+        let ws = emit_file_ll("examples/systems/world_sim.pran", &aot_dev);
+        assert!(ws.contains("declare float @wind_bias(ptr, i64)"));
+        assert!(ws.contains("@pran_slab_alloc"));
+        assert!(ws.contains("@wind_bias"));
+        assert!(ws.contains("@pran_dev_hash_bytes"));
+        assert!(ws.contains("@pran_dev_check_readonly"));
+        assert!(ws.contains("@pran_bucket_set_dev_poison(i32 1)"));
+
+        // 4. pjson.pran: valid IR with non-hardcoded exit code
+        let pjson = emit_file_ll("examples/systems/pjson.pran", &nogc);
+        assert!(pjson.contains("define i32 @main("));
+
+        // 5. gpu_saxpy.pran: both NVPTX and AMDGPU emit @llvm.fma.f32
+        let nv = emit_file_ll(
+            "examples/targets/gpu_saxpy.pran",
+            &CodegenOpts { target: TargetKind::Nvptx, no_gc: true, dev: false, fast_math: false, is_lib: false },
+        );
+        assert!(nv.contains("@llvm.fma.f32("));
+        let amd = emit_file_ll(
+            "examples/targets/gpu_saxpy.pran",
+            &CodegenOpts { target: TargetKind::Amdgpu, no_gc: true, dev: false, fast_math: false, is_lib: false },
+        );
+        assert!(amd.contains("@llvm.fma.f32("));
+
+        // 6. test_replay_crash.pran
+        let rply = emit_file_ll("tests/runtime/test_replay_crash.pran", &aot);
+        assert!(rply.contains("call void @pran_replay_assert("));
+
+        // 7. Torture20 T07 & T09 (run under default AOT bundle with fun main())
+        let _ = emit_file_ll("tests/torture20/T07.pran", &aot);
+        let _ = emit_file_ll("tests/torture20/T09.pran", &aot);
+
+        // 8. web/site.pran (--target=wasm): 0 declares + all 12 exports
+        let wasm = emit_file_ll(
+            "web/site.pran",
+            &CodegenOpts { target: TargetKind::Wasm, no_gc: true, dev: false, fast_math: false, is_lib: false },
+        );
+        assert!(
+            !wasm.lines().any(|l| l.starts_with("declare ")),
+            "web/site.pran must emit 0 external declares on wasm32"
+        );
+        for exp in [
+            "site_particles_x_ptr", "site_particles_y_ptr", "site_particles_vx_ptr",
+            "site_particles_init", "site_particles_step",
+            "site_sphi_eval", "site_sphi_eager", "site_sphi_opt_phi",
+            "site_bcrit", "site_lightcone_eta", "site_lightcone_tstop", "site_lindy_threshold",
+        ] {
+            assert!(
+                wasm.contains(&format!("\"wasm-export-name\"=\"{}\"", exp)),
+                "missing wasm export {}",
+                exp
+            );
+        }
+    }
 }

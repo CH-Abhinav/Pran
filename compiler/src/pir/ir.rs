@@ -339,6 +339,7 @@ pub enum PirInst {
     BoundsCheck { idx: ValueId, len: ValueId },
     SoaAlloc { dst: ValueId, struct_name: String, len: ValueId, is_bucket: bool },
     SoaColPtr { dst: ValueId, slab: ValueId, struct_name: String, field_idx: u32 },
+    SoaLen { dst: ValueId, slab: ValueId, struct_name: String },
 
     BucketMark { dst: ValueId },
     BucketReset { mark: ValueId },

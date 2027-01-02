@@ -197,6 +197,9 @@ fn canonical_builtin(name: &str) -> &str {
         "std.gc.storm_stop" => "pran_gc_storm_stop",
         "std.fs.read_to_string" => "pran_fs_read_to_string",
         "std.fs.file_size" => "pran_file_size",
+        "std.json.get_f64" => "pran_json_get_f64",
+        "std.json.get_i64" => "pran_json_get_i64",
+        "core.simd.reduce_sum" => "pran_simd_reduce_sum_f64",
         "std.net.listen" => "pran_net_listen",
         "std.net.accept" => "pran_net_accept",
         "std.net.listen_blocking" => "pran_net_listen_blocking",
@@ -791,10 +794,9 @@ impl<'a> FnLoweringCtx<'a> {
                         if let Some(sd) = self.module.structs.get(&sn).cloned() {
                             if let Some((fidx, (_, fty))) = sd.fields.iter().enumerate().find(|(_, (fnm, _))| fnm == field) {
                                 let ptr = self.new_val(PirType::Ptr);
-                                self.emit(PirInst::SoaColPtr { dst: ptr, slab: tv, struct_name: sn, field_idx: fidx as u32 });
-                                // SliceLen for SoA slab uses offset nfields * 8 via SoaColPtr convention
+                                self.emit(PirInst::SoaColPtr { dst: ptr, slab: tv, struct_name: sn.clone(), field_idx: fidx as u32 });
                                 let len = self.new_val(PirType::I64);
-                                self.emit(PirInst::SliceLen { dst: len, slice: tv });
+                                self.emit(PirInst::SoaLen { dst: len, slab: tv, struct_name: sn });
                                 let dst = self.new_val(PirType::Slice(Box::new(fty.clone())));
                                 self.emit(PirInst::SliceNew { dst, ptr, len, elem_ty: fty.clone() });
                                 return Ok(dst);
@@ -1353,6 +1355,32 @@ impl<'a> FnLoweringCtx<'a> {
         }
 
         // 5. Special intrinsics (`fn_ptr`, `call_fn3`, `call_fn4`, `atomic_*`, `mem_*`, `gpu_*`, `fma_f32`)
+        if name == "core.debug.assert" && !args.is_empty() {
+            let cond_raw = self.lower_expr(&args[0].expr)?;
+            let cond = self.coerce(cond_raw, &PirType::I1);
+            let code = if let Some(a1) = args.get(1) {
+                match &a1.expr {
+                    Expr::Int(v, _, _) => *v,
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            let arg0 = if let Some(a2) = args.get(2) {
+                let raw = self.lower_expr(&a2.expr)?;
+                self.coerce(raw, &PirType::I64)
+            } else {
+                self.zero_val(&PirType::I64)
+            };
+            self.emit(PirInst::ReplayAssert {
+                cond,
+                fn_name: self.name.clone(),
+                code,
+                arg0,
+            });
+            return Ok(self.zero_val(&PirType::Void));
+        }
+
         if name == "fn_ptr" && args.len() == 1 {
             if let Expr::Ident(fn_name, _) = &args[0].expr {
                 let dst = self.new_val(PirType::Ptr);
