@@ -1,0 +1,126 @@
+// core.vec — Zero-GC 64B-aligned growable dynamic vectors (VecI64, VecU8, VecF64)
+
+// Header layout (i64 slots): [0]=data ptr, [1]=len, [2]=cap
+pfun vec_i64_new(initial_cap: i64) -> ptr {
+    var cap: i64 = initial_cap
+    if cap < 8 { cap = 8 }
+    let v = alloc_bytes(24)
+    let data = alloc_bytes(cap * 8)
+    mem_store_i64(v, 0, data)
+    mem_store_i64(v, 1, 0)
+    mem_store_i64(v, 2, cap)
+    v
+}
+
+pfun vec_i64_grow(v: ptr) {
+    let len = mem_load_i64(v, 1)
+    let cap = mem_load_i64(v, 2)
+    let ncap = cap * 2
+    let old_data = mem_load_i64(v, 0)
+    let new_data = alloc_bytes(ncap * 8)
+    if len > 0 {
+        pran_mem_copy(new_data, old_data, len * 8)
+    }
+    free_bytes(old_data)
+    mem_store_i64(v, 0, new_data)
+    mem_store_i64(v, 2, ncap)
+}
+
+pfun vec_i64_push(v: ptr, val: i64) {
+    let len = mem_load_i64(v, 1)
+    let cap = mem_load_i64(v, 2)
+    if len >= cap {
+        vec_i64_grow(v)
+    }
+    let data = mem_load_i64(v, 0)
+    mem_store_i64(data, len, val)
+    mem_store_i64(v, 1, len + 1)
+}
+
+pfun vec_i64_pop(v: ptr) -> i64 {
+    let len = mem_load_i64(v, 1)
+    if len <= 0 { return 0 }
+    let data = mem_load_i64(v, 0)
+    let val = mem_load_i64(data, len - 1)
+    mem_store_i64(v, 1, len - 1)
+    val
+}
+
+pfun vec_i64_get(v: ptr, idx: i64) -> i64 {
+    let len = mem_load_i64(v, 1)
+    if idx < 0 || idx >= len { return 0 }
+    let data = mem_load_i64(v, 0)
+    mem_load_i64(data, idx)
+}
+
+pfun vec_i64_set(v: ptr, idx: i64, val: i64) {
+    let len = mem_load_i64(v, 1)
+    if idx < 0 || idx >= len { return }
+    let data = mem_load_i64(v, 0)
+    mem_store_i64(data, idx, val)
+}
+
+pfun vec_i64_len(v: ptr) -> i64 { mem_load_i64(v, 1) }
+pfun vec_i64_cap(v: ptr) -> i64 { mem_load_i64(v, 2) }
+pfun vec_i64_data(v: ptr) -> ptr { mem_load_i64(v, 0) }
+pfun vec_i64_clear(v: ptr) { mem_store_i64(v, 1, 0) }
+
+pfun vec_i64_free(v: ptr) {
+    free_bytes(mem_load_i64(v, 0))
+    free_bytes(v)
+}
+
+// Byte vector (VecU8)
+pfun vec_u8_new(initial_cap: i64) -> ptr {
+    var cap: i64 = initial_cap
+    if cap < 32 { cap = 32 }
+    let v = alloc_bytes(24)
+    let data = alloc_bytes(cap)
+    mem_store_i64(v, 0, data)
+    mem_store_i64(v, 1, 0)
+    mem_store_i64(v, 2, cap)
+    v
+}
+
+pfun vec_u8_push(v: ptr, b: i64) {
+    let len = mem_load_i64(v, 1)
+    let cap = mem_load_i64(v, 2)
+    if len >= cap {
+        let ncap = cap * 2
+        let old_data = mem_load_i64(v, 0)
+        let new_data = alloc_bytes(ncap)
+        if len > 0 { pran_mem_copy(new_data, old_data, len) }
+        free_bytes(old_data)
+        mem_store_i64(v, 0, new_data)
+        mem_store_i64(v, 2, ncap)
+    }
+    let data = mem_load_i64(v, 0)
+    mem_store_u8(data, len, b & 255)
+    mem_store_i64(v, 1, len + 1)
+}
+
+pfun vec_u8_get(v: ptr, idx: i64) -> i64 {
+    let len = mem_load_i64(v, 1)
+    if idx < 0 || idx >= len { return 0 }
+    mem_load_u8(mem_load_i64(v, 0), idx)
+}
+
+pfun vec_u8_len(v: ptr) -> i64 { mem_load_i64(v, 1) }
+pfun vec_u8_cap(v: ptr) -> i64 { mem_load_i64(v, 2) }
+pfun vec_u8_data(v: ptr) -> ptr { mem_load_i64(v, 0) }
+pfun vec_u8_clear(v: ptr) { mem_store_i64(v, 1, 0) }
+
+pfun vec_u8_free(v: ptr) {
+    free_bytes(mem_load_i64(v, 0))
+    free_bytes(v)
+}
+
+// 64-bit slot vector (VecF64 — stores raw 64-bit float bit patterns or values)
+pfun vec_f64_new(initial_cap: i64) -> ptr { vec_i64_new(initial_cap) }
+pfun vec_f64_push(v: ptr, val: i64) { vec_i64_push(v, val) }
+pfun vec_f64_get(v: ptr, idx: i64) -> i64 { vec_i64_get(v, idx) }
+pfun vec_f64_set(v: ptr, idx: i64, val: i64) { vec_i64_set(v, idx, val) }
+pfun vec_f64_len(v: ptr) -> i64 { vec_i64_len(v) }
+pfun vec_f64_cap(v: ptr) -> i64 { vec_i64_cap(v) }
+pfun vec_f64_clear(v: ptr) { vec_i64_clear(v) }
+pfun vec_f64_free(v: ptr) { vec_i64_free(v) }

@@ -69,6 +69,10 @@ run_pos "pingpong_filter" "$PRANC" run examples/basics/pingpong_filter.pran
 run_pos "mega_pgo_jit (--bundle=jit)" "$PRANC" run examples/adaptive_jit/mega_pgo_jit.pran --bundle=jit
 run_pos "pran_exchange (--bundle=jit)" "$PRANC" run examples/adaptive_jit/pran_exchange.pran --bundle=jit
 run_pos "adaptive_laws_jit (--bundle=jit)" "$PRANC" run examples/adaptive_jit/adaptive_laws_jit.pran --bundle=jit
+run_pos "stdlib_tour (--bundle=nogc)" "$PRANC" run examples/systems/stdlib_tour.pran --bundle=nogc --release
+run_pos "stdlib_tour (--bundle=jit-nogc)" "$PRANC" run examples/systems/stdlib_tour.pran --bundle=jit-nogc
+run_pos "multi_file (--bundle=nogc)" "$PRANC" run tests/multi_file/main.pran --bundle=nogc --release
+run_pos "multi_file (--bundle=jit-nogc)" "$PRANC" run tests/multi_file/main.pran --bundle=jit-nogc
 
 echo "=== 3. Pran-Only Compute Benchmarks ==="
 run_pos "bench world_sim" "$PRANC" run benchmarks/world_sim.pran --bundle=nogc --release

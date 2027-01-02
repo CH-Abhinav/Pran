@@ -1,0 +1,7 @@
+// std.channel — Cache-line-padded lock-free SPSC channel
+
+pfun chan_new(capacity: i64) -> ptr { pran_chan_new(capacity) }
+pfun chan_send(ch: ptr, val: i64) -> i64 { pran_chan_send(ch, val) }
+pfun chan_recv(ch: ptr) -> i64 { pran_chan_recv(ch) }
+pfun chan_try_recv(ch: ptr, out_val: ptr) -> i64 { pran_chan_try_recv(ch, out_val) }
+pfun chan_destroy(ch: ptr) { pran_chan_destroy(ch) }

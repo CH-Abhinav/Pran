@@ -1,0 +1,28 @@
+// core.rand — SplitMix64 deterministic zero-GC PRNG
+
+// Handle layout: [0] = state (i64)
+pfun rng_new(seed: i64) -> ptr {
+    let r = alloc_bytes(16)
+    mem_store_i64(r, 0, seed)
+    r
+}
+
+pfun rng_next(r: ptr) -> i64 {
+    let s = mem_load_i64(r, 0) + -7046029254386353131
+    mem_store_i64(r, 0, s)
+    var z: i64 = s
+    z = (z ^ (z >> 30)) * -4658895280553007687
+    z = (z ^ (z >> 27)) * -7723592293110705685
+    z ^ (z >> 31)
+}
+
+pfun rng_range(r: ptr, bound: i64) -> i64 {
+    if bound <= 0 { return 0 }
+    let v = rng_next(r)
+    let pos = v & 9223372036854775807
+    pos % bound
+}
+
+pfun rng_free(r: ptr) {
+    free_bytes(r)
+}

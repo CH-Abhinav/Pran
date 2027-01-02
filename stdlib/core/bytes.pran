@@ -1,0 +1,58 @@
+// core.bytes — Zero-GC byte buffer & little-endian encoding helpers
+
+pfun bytes_copy(dst: ptr, src: ptr, n: i64) {
+    pran_mem_copy(dst, src, n)
+}
+
+pfun bytes_zero(dst: ptr, n: i64) {
+    pran_mem_zero(dst, n)
+}
+
+pfun bytes_eq(a: ptr, b: ptr, n: i64) -> i64 {
+    pran_mem_eq(a, b, n)
+}
+
+pfun bytes_find_byte(buf: ptr, start: i64, len: i64, target: i64) -> i64 {
+    var i: i64 = start
+    while i < len {
+        if mem_load_u8(buf, i) == target {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+pfun bytes_load_u32_le(buf: ptr, off: i64) -> i64 {
+    let b0 = mem_load_u8(buf, off)
+    let b1 = mem_load_u8(buf, off + 1)
+    let b2 = mem_load_u8(buf, off + 2)
+    let b3 = mem_load_u8(buf, off + 3)
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+pfun bytes_store_u32_le(buf: ptr, off: i64, val: i64) {
+    mem_store_u8(buf, off, val & 255)
+    mem_store_u8(buf, off + 1, (val >> 8) & 255)
+    mem_store_u8(buf, off + 2, (val >> 16) & 255)
+    mem_store_u8(buf, off + 3, (val >> 24) & 255)
+}
+
+pfun bytes_load_i64_le(buf: ptr, off: i64) -> i64 {
+    var res: i64 = 0
+    var i: i64 = 0
+    while i < 8 {
+        let b = mem_load_u8(buf, off + i)
+        res = res | (b << (i * 8))
+        i += 1
+    }
+    res
+}
+
+pfun bytes_store_i64_le(buf: ptr, off: i64, val: i64) {
+    var i: i64 = 0
+    while i < 8 {
+        mem_store_u8(buf, off + i, (val >> (i * 8)) & 255)
+        i += 1
+    }
+}

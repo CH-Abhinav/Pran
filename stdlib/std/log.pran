@@ -1,0 +1,19 @@
+// std.log — Minimal structured logging helpers (INFO, WARN, ERROR)
+
+pfun(io) log_info(msg: ptr) {
+    pran_print_str("[INFO] ")
+    pran_print_str(msg)
+    pran_print_nl()
+}
+
+pfun(io) log_warn(msg: ptr) {
+    pran_eprint_str("[WARN] ")
+    pran_eprint_str(msg)
+    pran_eprint_nl()
+}
+
+pfun(io) log_error(msg: ptr) {
+    pran_eprint_str("[ERROR] ")
+    pran_eprint_str(msg)
+    pran_eprint_nl()
+}

@@ -1,0 +1,9 @@
+// math_helper.pran — Local project module imported via `use math_helper`
+
+pfun square_plus(x: i64, c: i64) -> i64 {
+    x * x + c
+}
+
+pfun cube(x: i64) -> i64 {
+    x * x * x
+}

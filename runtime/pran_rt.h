@@ -157,6 +157,46 @@ PRAN_API int64_t pran_net_read(int64_t fd, uint8_t *buf, int64_t cap);
 PRAN_API int64_t pran_net_write(int64_t fd, const uint8_t *buf, int64_t len);
 PRAN_API void    pran_net_close(int64_t fd);
 
+/* ========================================================================= */
+/* v0.2 stdlib OS shims: fs, env, process, stdio, str, sync, mem, math, seed */
+/* ========================================================================= */
+PRAN_API int64_t     pran_fs_write_string(const char *path, const char *data, int64_t len);
+PRAN_API int64_t     pran_fs_append_string(const char *path, const char *data, int64_t len);
+PRAN_API int64_t     pran_fs_exists(const char *path);
+PRAN_API int64_t     pran_fs_remove(const char *path);
+PRAN_API int64_t     pran_fs_mkdir(const char *path);
+
+PRAN_API const char *pran_env_get(const char *key);
+PRAN_API int64_t     pran_env_has(const char *key);
+PRAN_API int64_t     pran_env_cwd(char *buf, int64_t cap);
+PRAN_API void        pran_process_exit(int64_t code);
+PRAN_API int64_t     pran_process_exec(const char *cmd);
+
+PRAN_API void        pran_eprint_str(const char *s);
+PRAN_API void        pran_eprint_nl(void);
+PRAN_API void        pran_stdout_flush(void);
+PRAN_API int64_t     pran_stdin_read_line(char *buf, int64_t cap);
+PRAN_API int64_t     pran_str_len(const char *s);
+PRAN_API int64_t     pran_str_eq(const char *a, const char *b);
+PRAN_API int64_t     pran_i64_to_str(int64_t val, char *buf, int64_t cap);
+
+PRAN_API void       *pran_mutex_new(void);
+PRAN_API void        pran_mutex_lock(void *m);
+PRAN_API void        pran_mutex_unlock(void *m);
+PRAN_API void        pran_mutex_destroy(void *m);
+PRAN_API int64_t     pran_atomic_fetch_add(volatile int64_t *addr, int64_t delta);
+
+PRAN_API void        pran_mem_copy(void *dst, const void *src, int64_t n);
+PRAN_API void        pran_mem_zero(void *dst, int64_t n);
+PRAN_API int64_t     pran_mem_eq(const void *a, const void *b, int64_t n);
+
+PRAN_API double      pran_math_pow(double a, double b);
+PRAN_API double      pran_math_exp(double x);
+PRAN_API double      pran_math_log(double x);
+PRAN_API double      pran_math_floor(double x);
+PRAN_API double      pran_math_ceil(double x);
+PRAN_API int64_t     pran_rand_os_seed(void);
+
 #ifdef __cplusplus
 }
 #endif

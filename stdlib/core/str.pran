@@ -1,0 +1,124 @@
+// core.str — Zero-GC StrBuf growable UTF-8 builder & string scanners
+
+// Header layout (i64 slots): [0]=data ptr, [1]=len, [2]=cap
+pfun strbuf_new(initial_cap: i64) -> ptr {
+    var cap: i64 = initial_cap
+    if cap < 32 { cap = 32 }
+    let h = alloc_bytes(24)
+    let data = alloc_bytes(cap)
+    mem_store_u8(data, 0, 0)
+    mem_store_i64(h, 0, data)
+    mem_store_i64(h, 1, 0)
+    mem_store_i64(h, 2, cap)
+    h
+}
+
+pfun strbuf_reserve(sb: ptr, extra: i64) {
+    let len = mem_load_i64(sb, 1)
+    let cap = mem_load_i64(sb, 2)
+    let need = len + extra + 1
+    if need <= cap { return }
+    var ncap: i64 = cap * 2
+    while ncap < need {
+        ncap = ncap * 2
+    }
+    let old_data = mem_load_i64(sb, 0)
+    let new_data = alloc_bytes(ncap)
+    if len > 0 {
+        pran_mem_copy(new_data, old_data, len)
+    }
+    mem_store_u8(new_data, len, 0)
+    free_bytes(old_data)
+    mem_store_i64(sb, 0, new_data)
+    mem_store_i64(sb, 2, ncap)
+}
+
+pfun strbuf_push_u8(sb: ptr, b: i64) {
+    strbuf_reserve(sb, 1)
+    let data = mem_load_i64(sb, 0)
+    let len = mem_load_i64(sb, 1)
+    mem_store_u8(data, len, b & 255)
+    mem_store_u8(data, len + 1, 0)
+    mem_store_i64(sb, 1, len + 1)
+}
+
+pfun strbuf_push_bytes(sb: ptr, src: ptr, n: i64) {
+    if n <= 0 { return }
+    strbuf_reserve(sb, n)
+    let data = mem_load_i64(sb, 0)
+    let len = mem_load_i64(sb, 1)
+    pran_mem_copy(data + len, src, n)
+    mem_store_u8(data, len + n, 0)
+    mem_store_i64(sb, 1, len + n)
+}
+
+pfun strbuf_push_str(sb: ptr, s: ptr) {
+    let n = pran_str_len(s)
+    strbuf_push_bytes(sb, s, n)
+}
+
+pfun strbuf_push_i64(sb: ptr, val: i64) {
+    strbuf_reserve(sb, 32)
+    let data = mem_load_i64(sb, 0)
+    let len = mem_load_i64(sb, 1)
+    let written = pran_i64_to_str(val, data + len, 32)
+    if written > 0 {
+        mem_store_u8(data, len + written, 0)
+        mem_store_i64(sb, 1, len + written)
+    }
+}
+
+pfun strbuf_len(sb: ptr) -> i64 { mem_load_i64(sb, 1) }
+pfun strbuf_ptr(sb: ptr) -> ptr { mem_load_i64(sb, 0) }
+
+pfun strbuf_clear(sb: ptr) {
+    let data = mem_load_i64(sb, 0)
+    mem_store_u8(data, 0, 0)
+    mem_store_i64(sb, 1, 0)
+}
+
+pfun strbuf_free(sb: ptr) {
+    let data = mem_load_i64(sb, 0)
+    free_bytes(data)
+    free_bytes(sb)
+}
+
+// Zero-copy string helpers
+pfun str_len(s: ptr) -> i64 { pran_str_len(s) }
+pfun str_eq(a: ptr, b: ptr) -> i64 { pran_str_eq(a, b) }
+
+pfun str_starts_with(s: ptr, prefix: ptr) -> i64 {
+    let sn = pran_str_len(s)
+    let pn = pran_str_len(prefix)
+    if pn > sn { return 0 }
+    pran_mem_eq(s, prefix, pn)
+}
+
+pfun str_find_byte(s: ptr, start: i64, len: i64, target: i64) -> i64 {
+    var i: i64 = start
+    while i < len {
+        if mem_load_u8(s, i) == target {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+pfun str_parse_i64(s: ptr, start: i64, len: i64) -> i64 {
+    var i: i64 = start
+    var neg: i64 = 0
+    if i < len && mem_load_u8(s, i) == 45 {
+        neg = 1
+        i += 1
+    }
+    var val: i64 = 0
+    while i < len {
+        let ch = mem_load_u8(s, i)
+        if ch < 48 || ch > 57 { break }
+        val = val * 10 + (ch - 48)
+        i += 1
+    }
+    if neg == 1 { return 0 - val }
+    val
+}

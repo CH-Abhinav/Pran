@@ -1,0 +1,4 @@
+// std.process — Process exit and shell command execution
+
+pfun(io) process_exit(code: i64) { pran_process_exit(code) }
+pfun(io) process_exec(cmd: ptr) -> i64 { pran_process_exec(cmd) }

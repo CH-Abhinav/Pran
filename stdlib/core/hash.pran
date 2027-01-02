@@ -1,0 +1,37 @@
+// core.hash — Deterministic pure zero-GC hashing helpers (FNV-1a & SplitMix64)
+
+pfun mix64(x: i64) -> i64 {
+    var z: i64 = x
+    z = (z ^ (z >> 30)) * -4658895280553007687
+    z = (z ^ (z >> 27)) * -7723592293110705685
+    z ^ (z >> 31)
+}
+
+pfun fnv1a_i64(key: i64) -> i64 {
+    var h: i64 = -3750763034362895579
+    var k: i64 = key
+    var i: i64 = 0
+    while i < 8 {
+        let b = k & 255
+        h = (h ^ b) * 1099511628211
+        k = k >> 8
+        i += 1
+    }
+    h
+}
+
+pfun fnv1a_bytes(buf: ptr, len: i64) -> i64 {
+    var h: i64 = -3750763034362895579
+    var i: i64 = 0
+    while i < len {
+        let b = mem_load_u8(buf, i)
+        h = (h ^ b) * 1099511628211
+        i += 1
+    }
+    h
+}
+
+pfun fnv1a_str(s: ptr) -> i64 {
+    let n = pran_str_len(s)
+    fnv1a_bytes(s, n)
+}

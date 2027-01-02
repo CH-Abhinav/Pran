@@ -1,0 +1,8 @@
+// std.time — Monotonic high-resolution clock and sleep helpers
+
+pfun now_ns() -> i64 { pran_clock_ns() }
+pfun now_us() -> i64 { pran_clock_ns() / 1000 }
+pfun now_ms() -> i64 { pran_clock_ns() / 1000000 }
+pfun elapsed_ms(start_ns: i64) -> i64 { (pran_clock_ns() - start_ns) / 1000000 }
+pfun sleep_us(us: i64) { pran_sleep_us(us) }
+pfun sleep_ms(ms: i64) { pran_sleep_us(ms * 1000) }

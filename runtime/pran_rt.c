@@ -18,6 +18,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <direct.h>
 #include <malloc.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -49,6 +50,7 @@ static void pran_aligned_free_raw(void *ptr) {
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #ifdef __linux__
 #include <sys/epoll.h>
 #endif
@@ -1363,4 +1365,213 @@ int64_t pran_net_accept_blocking(int64_t lfd) {
     setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
 #endif
     return (int64_t)cfd;
+}
+
+/* ========================================================================= */
+/* 15. v0.2 stdlib OS shims: fs, env, process, stdio, str, sync, mem, math   */
+/* ========================================================================= */
+
+int64_t pran_fs_write_string(const char *path, const char *data, int64_t len) {
+    if (!path) return -1;
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t n = (len >= 0) ? (size_t)len : (data ? strlen(data) : 0);
+    size_t w = (n > 0 && data) ? fwrite(data, 1, n, f) : 0;
+    fclose(f);
+    return (w == n) ? (int64_t)w : -1;
+}
+
+int64_t pran_fs_append_string(const char *path, const char *data, int64_t len) {
+    if (!path) return -1;
+    FILE *f = fopen(path, "ab");
+    if (!f) return -1;
+    size_t n = (len >= 0) ? (size_t)len : (data ? strlen(data) : 0);
+    size_t w = (n > 0 && data) ? fwrite(data, 1, n, f) : 0;
+    fclose(f);
+    return (w == n) ? (int64_t)w : -1;
+}
+
+int64_t pran_fs_exists(const char *path) {
+    if (!path || !path[0]) return 0;
+#ifdef _WIN32
+    return (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) ? 1 : 0;
+#else
+    return (access(path, F_OK) == 0) ? 1 : 0;
+#endif
+}
+
+int64_t pran_fs_remove(const char *path) {
+    if (!path || !path[0]) return -1;
+    return (remove(path) == 0) ? 0 : -1;
+}
+
+int64_t pran_fs_mkdir(const char *path) {
+    if (!path || !path[0]) return -1;
+#ifdef _WIN32
+    return (_mkdir(path) == 0 || errno == EEXIST) ? 0 : -1;
+#else
+    return (mkdir(path, 0755) == 0 || errno == EEXIST) ? 0 : -1;
+#endif
+}
+
+const char *pran_env_get(const char *key) {
+    if (!key || !key[0]) return "";
+    const char *v = getenv(key);
+    return v ? v : "";
+}
+
+int64_t pran_env_has(const char *key) {
+    if (!key || !key[0]) return 0;
+    return getenv(key) ? 1 : 0;
+}
+
+int64_t pran_env_cwd(char *buf, int64_t cap) {
+    if (!buf || cap <= 1) return -1;
+#ifdef _WIN32
+    if (!_getcwd(buf, (int)cap)) return -1;
+#else
+    if (!getcwd(buf, (size_t)cap)) return -1;
+#endif
+    return (int64_t)strlen(buf);
+}
+
+void pran_process_exit(int64_t code) {
+    exit((int)code);
+}
+
+int64_t pran_process_exec(const char *cmd) {
+    if (!cmd) return -1;
+    return (int64_t)system(cmd);
+}
+
+void pran_eprint_str(const char *s) {
+    if (s) fputs(s, stderr);
+}
+
+void pran_eprint_nl(void) {
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+void pran_stdout_flush(void) {
+    fflush(stdout);
+}
+
+int64_t pran_stdin_read_line(char *buf, int64_t cap) {
+    if (!buf || cap <= 1) return -1;
+    if (!fgets(buf, (int)cap, stdin)) return -1;
+    return (int64_t)strlen(buf);
+}
+
+int64_t pran_str_len(const char *s) {
+    return s ? (int64_t)strlen(s) : 0;
+}
+
+int64_t pran_str_eq(const char *a, const char *b) {
+    if (a == b) return 1;
+    if (!a || !b) return 0;
+    return strcmp(a, b) == 0 ? 1 : 0;
+}
+
+int64_t pran_i64_to_str(int64_t val, char *buf, int64_t cap) {
+    if (!buf || cap <= 0) return -1;
+    int n = snprintf(buf, (size_t)cap, "%lld", (long long)val);
+    if (n < 0 || n >= cap) return -1;
+    return (int64_t)n;
+}
+
+void *pran_mutex_new(void) {
+#ifdef _WIN32
+    CRITICAL_SECTION *cs = (CRITICAL_SECTION *)malloc(sizeof(CRITICAL_SECTION));
+    if (!cs) return NULL;
+    InitializeCriticalSection(cs);
+    return cs;
+#else
+    pthread_mutex_t *m = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
+    if (!m) return NULL;
+    pthread_mutex_init(m, NULL);
+    return m;
+#endif
+}
+
+void pran_mutex_lock(void *m) {
+    if (!m) return;
+#ifdef _WIN32
+    EnterCriticalSection((CRITICAL_SECTION *)m);
+#else
+    pthread_mutex_lock((pthread_mutex_t *)m);
+#endif
+}
+
+void pran_mutex_unlock(void *m) {
+    if (!m) return;
+#ifdef _WIN32
+    LeaveCriticalSection((CRITICAL_SECTION *)m);
+#else
+    pthread_mutex_unlock((pthread_mutex_t *)m);
+#endif
+}
+
+void pran_mutex_destroy(void *m) {
+    if (!m) return;
+#ifdef _WIN32
+    DeleteCriticalSection((CRITICAL_SECTION *)m);
+    free(m);
+#else
+    pthread_mutex_destroy((pthread_mutex_t *)m);
+    free(m);
+#endif
+}
+
+int64_t pran_atomic_fetch_add(volatile int64_t *addr, int64_t delta) {
+    if (!addr) return 0;
+    return __atomic_fetch_add(addr, delta, __ATOMIC_SEQ_CST);
+}
+
+void pran_mem_copy(void *dst, const void *src, int64_t n) {
+    if (!dst || !src || n <= 0) return;
+    memmove(dst, src, (size_t)n);
+}
+
+void pran_mem_zero(void *dst, int64_t n) {
+    if (!dst || n <= 0) return;
+    memset(dst, 0, (size_t)n);
+}
+
+int64_t pran_mem_eq(const void *a, const void *b, int64_t n) {
+    if (n <= 0) return 1;
+    if (!a || !b) return 0;
+    return memcmp(a, b, (size_t)n) == 0 ? 1 : 0;
+}
+
+double pran_math_pow(double a, double b) { return pow(a, b); }
+double pran_math_exp(double x) { return exp(x); }
+double pran_math_log(double x) { return log(x); }
+double pran_math_floor(double x) { return floor(x); }
+double pran_math_ceil(double x) { return ceil(x); }
+
+int64_t pran_rand_os_seed(void) {
+#ifdef _WIN32
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    uint64_t s = (uint64_t)c.QuadPart ^ ((uint64_t)GetCurrentProcessId() << 32) ^ (uint64_t)GetTickCount64();
+    s ^= s >> 30;
+    s *= 0xbf58476d1ce4e5b9ULL;
+    s ^= s >> 27;
+    s *= 0x94d049bb133111ebULL;
+    s ^= s >> 31;
+    return (int64_t)s;
+#else
+    uint64_t s = 0;
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (f) {
+        size_t r = fread(&s, 1, sizeof(s), f);
+        fclose(f);
+        if (r == sizeof(s) && s != 0) return (int64_t)s;
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    s = ((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec) ^ ((uint64_t)getpid() << 32);
+    return (int64_t)s;
+#endif
 }

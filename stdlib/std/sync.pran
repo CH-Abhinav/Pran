@@ -1,0 +1,11 @@
+// std.sync — Portable Mutex (CRITICAL_SECTION / pthread_mutex_t) & Atomics
+
+pfun mutex_new() -> ptr { pran_mutex_new() }
+pfun mutex_lock(m: ptr) { pran_mutex_lock(m) }
+pfun mutex_unlock(m: ptr) { pran_mutex_unlock(m) }
+pfun mutex_destroy(m: ptr) { pran_mutex_destroy(m) }
+
+pfun atomic_load(addr: ptr) -> i64 { pran_atomic_load_acq(addr) }
+pfun atomic_store(addr: ptr, val: i64) { pran_atomic_store_rel(addr, val) }
+pfun atomic_fetch_add(addr: ptr, delta: i64) -> i64 { pran_atomic_fetch_add(addr, delta) }
+pfun cpu_pause() { pran_cpu_pause() }

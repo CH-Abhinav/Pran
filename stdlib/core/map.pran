@@ -1,0 +1,161 @@
+// core.map — Zero-GC open-addressing linear-probe hash map (i64 -> i64)
+// Auto-rehashes at 70% load factor with proper tombstone deletion.
+
+// Header layout (i64 slots):
+//   [0]=keys ptr, [1]=vals ptr, [2]=states ptr (0=empty, 1=live, 2=tombstone)
+//   [3]=cap (power of 2), [4]=len (live entries), [5]=used (live + tombstones)
+pfun map_hash(k: i64) -> i64 {
+    var z: i64 = k
+    z = (z ^ (z >> 30)) * -4658895280553007687
+    z = (z ^ (z >> 27)) * -7723592293110705685
+    z ^ (z >> 31)
+}
+
+pfun map_new(initial_cap: i64) -> ptr {
+    var cap: i64 = 16
+    while cap < initial_cap {
+        cap = cap << 1
+    }
+    let m = alloc_bytes(48)
+    let keys = alloc_bytes(cap * 8)
+    let vals = alloc_bytes(cap * 8)
+    let states = alloc_bytes(cap)
+    mem_store_i64(m, 0, keys)
+    mem_store_i64(m, 1, vals)
+    mem_store_i64(m, 2, states)
+    mem_store_i64(m, 3, cap)
+    mem_store_i64(m, 4, 0)
+    mem_store_i64(m, 5, 0)
+    m
+}
+
+pfun map_rehash(m: ptr, new_cap: i64) {
+    let old_keys = mem_load_i64(m, 0)
+    let old_vals = mem_load_i64(m, 1)
+    let old_states = mem_load_i64(m, 2)
+    let old_cap = mem_load_i64(m, 3)
+
+    let nkeys = alloc_bytes(new_cap * 8)
+    let nvals = alloc_bytes(new_cap * 8)
+    let nstates = alloc_bytes(new_cap)
+    let mask = new_cap - 1
+    var nlen: i64 = 0
+
+    var i: i64 = 0
+    while i < old_cap {
+        if mem_load_u8(old_states, i) == 1 {
+            let k = mem_load_i64(old_keys, i)
+            let v = mem_load_i64(old_vals, i)
+            var idx = map_hash(k) & mask
+            while mem_load_u8(nstates, idx) == 1 {
+                idx = (idx + 1) & mask
+            }
+            mem_store_i64(nkeys, idx, k)
+            mem_store_i64(nvals, idx, v)
+            mem_store_u8(nstates, idx, 1)
+            nlen += 1
+        }
+        i += 1
+    }
+    free_bytes(old_keys)
+    free_bytes(old_vals)
+    free_bytes(old_states)
+    mem_store_i64(m, 0, nkeys)
+    mem_store_i64(m, 1, nvals)
+    mem_store_i64(m, 2, nstates)
+    mem_store_i64(m, 3, new_cap)
+    mem_store_i64(m, 4, nlen)
+    mem_store_i64(m, 5, nlen)
+}
+
+pfun map_insert(m: ptr, key: i64, val: i64) {
+    let cap0 = mem_load_i64(m, 3)
+    let used0 = mem_load_i64(m, 5)
+    if (used0 + 1) * 10 >= cap0 * 7 {
+        map_rehash(m, cap0 * 2)
+    }
+    let keys = mem_load_i64(m, 0)
+    let vals = mem_load_i64(m, 1)
+    let states = mem_load_i64(m, 2)
+    let cap = mem_load_i64(m, 3)
+    let mask = cap - 1
+    var idx = map_hash(key) & mask
+    var first_tomb: i64 = -1
+
+    while true {
+        let st = mem_load_u8(states, idx)
+        if st == 0 {
+            let dst = if first_tomb >= 0 { first_tomb } else { idx }
+            mem_store_i64(keys, dst, key)
+            mem_store_i64(vals, dst, val)
+            mem_store_u8(states, dst, 1)
+            mem_store_i64(m, 4, mem_load_i64(m, 4) + 1)
+            if first_tomb < 0 {
+                mem_store_i64(m, 5, mem_load_i64(m, 5) + 1)
+            }
+            return
+        }
+        if st == 1 && mem_load_i64(keys, idx) == key {
+            mem_store_i64(vals, idx, val)
+            return
+        }
+        if st == 2 && first_tomb < 0 {
+            first_tomb = idx
+        }
+        idx = (idx + 1) & mask
+    }
+}
+
+pfun map_find_slot(m: ptr, key: i64) -> i64 {
+    let keys = mem_load_i64(m, 0)
+    let states = mem_load_i64(m, 2)
+    let cap = mem_load_i64(m, 3)
+    let mask = cap - 1
+    var idx = map_hash(key) & mask
+    var probes: i64 = 0
+    while probes < cap {
+        let st = mem_load_u8(states, idx)
+        if st == 0 { return -1 }
+        if st == 1 && mem_load_i64(keys, idx) == key {
+            return idx
+        }
+        idx = (idx + 1) & mask
+        probes += 1
+    }
+    -1
+}
+
+pfun map_get(m: ptr, key: i64) -> i64 {
+    let slot = map_find_slot(m, key)
+    if slot < 0 { return 0 }
+    mem_load_i64(mem_load_i64(m, 1), slot)
+}
+
+pfun map_get_or(m: ptr, key: i64, fallback: i64) -> i64 {
+    let slot = map_find_slot(m, key)
+    if slot < 0 { return fallback }
+    mem_load_i64(mem_load_i64(m, 1), slot)
+}
+
+pfun map_contains(m: ptr, key: i64) -> i64 {
+    if map_find_slot(m, key) >= 0 { return 1 }
+    0
+}
+
+pfun map_remove(m: ptr, key: i64) -> i64 {
+    let slot = map_find_slot(m, key)
+    if slot < 0 { return 0 }
+    let states = mem_load_i64(m, 2)
+    mem_store_u8(states, slot, 2)
+    mem_store_i64(m, 4, mem_load_i64(m, 4) - 1)
+    1
+}
+
+pfun map_len(m: ptr) -> i64 { mem_load_i64(m, 4) }
+
+pfun map_free(m: ptr) {
+    free_bytes(mem_load_i64(m, 0))
+    free_bytes(mem_load_i64(m, 1))
+    free_bytes(mem_load_i64(m, 2))
+    free_bytes(m)
+}

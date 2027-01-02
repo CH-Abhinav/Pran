@@ -1,0 +1,35 @@
+// std.net — Portable TCP sockets, Linux epoll, and minimal HTTP/1.1 helpers
+
+use core.str
+
+pfun(io) tcp_listen(port: i64) -> i64 { pran_net_listen(port) }
+pfun(io) tcp_listen_blocking(port: i64) -> i64 { pran_net_listen_blocking(port) }
+pfun(io) tcp_accept(lfd: i64) -> i64 { pran_net_accept(lfd) }
+pfun(io) tcp_accept_blocking(lfd: i64) -> i64 { pran_net_accept_blocking(lfd) }
+pfun(io) tcp_read(fd: i64, buf: ptr, cap: i64) -> i64 { pran_net_read(fd, buf, cap) }
+pfun(io) tcp_write(fd: i64, buf: ptr, len: i64) -> i64 { pran_net_write(fd, buf, len) }
+pfun(io) tcp_write_str(fd: i64, s: ptr) -> i64 {
+    let n = pran_str_len(s)
+    pran_net_write(fd, s, n)
+}
+pfun(io) tcp_close(fd: i64) { pran_net_close(fd) }
+
+pfun(io) epoll_create() -> i64 { pran_net_epoll_create() }
+pfun(io) epoll_add(epfd: i64, fd: i64) -> i64 { pran_net_epoll_add(epfd, fd) }
+pfun(io) epoll_wait(epfd: i64, out_fds: ptr, max_ev: i64) -> i64 {
+    pran_net_epoll_wait(epfd, out_fds, max_ev)
+}
+
+pfun(io) http_write_200(fd: i64, resp_buf: ptr, body: ptr, body_len: i64) -> i64 {
+    strbuf_clear(resp_buf)
+    strbuf_push_str(resp_buf, "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: ")
+    strbuf_push_i64(resp_buf, body_len)
+    strbuf_push_str(resp_buf, "\r\n\r\n")
+    strbuf_push_bytes(resp_buf, body, body_len)
+    pran_net_write(fd, strbuf_ptr(resp_buf), strbuf_len(resp_buf))
+}
+
+pfun(io) http_write_404(fd: i64) -> i64 {
+    let msg = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found"
+    pran_net_write(fd, msg, pran_str_len(msg))
+}

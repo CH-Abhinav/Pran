@@ -448,6 +448,37 @@ impl LlvmCodegen {
             "declare i64 @pran_net_read(i64, ptr, i64)",
             "declare i64 @pran_net_write(i64, ptr, i64)",
             "declare void @pran_net_close(i64)",
+            "declare i64 @pran_fs_write_string(ptr, ptr, i64)",
+            "declare i64 @pran_fs_append_string(ptr, ptr, i64)",
+            "declare i64 @pran_fs_exists(ptr)",
+            "declare i64 @pran_fs_remove(ptr)",
+            "declare i64 @pran_fs_mkdir(ptr)",
+            "declare ptr @pran_env_get(ptr)",
+            "declare i64 @pran_env_has(ptr)",
+            "declare i64 @pran_env_cwd(ptr, i64)",
+            "declare void @pran_process_exit(i64)",
+            "declare i64 @pran_process_exec(ptr)",
+            "declare void @pran_eprint_str(ptr)",
+            "declare void @pran_eprint_nl()",
+            "declare void @pran_stdout_flush()",
+            "declare i64 @pran_stdin_read_line(ptr, i64)",
+            "declare i64 @pran_str_len(ptr)",
+            "declare i64 @pran_str_eq(ptr, ptr)",
+            "declare i64 @pran_i64_to_str(i64, ptr, i64)",
+            "declare ptr @pran_mutex_new()",
+            "declare void @pran_mutex_lock(ptr)",
+            "declare void @pran_mutex_unlock(ptr)",
+            "declare void @pran_mutex_destroy(ptr)",
+            "declare i64 @pran_atomic_fetch_add(ptr, i64)",
+            "declare void @pran_mem_copy(ptr, ptr, i64)",
+            "declare void @pran_mem_zero(ptr, i64)",
+            "declare i64 @pran_mem_eq(ptr, ptr, i64)",
+            "declare double @pran_math_pow(double, double)",
+            "declare double @pran_math_exp(double)",
+            "declare double @pran_math_log(double)",
+            "declare double @pran_math_floor(double)",
+            "declare double @pran_math_ceil(double)",
+            "declare i64 @pran_rand_os_seed()",
         ];
         for d in decls {
             self.out.push_str(d);
@@ -2579,6 +2610,153 @@ impl LlvmCodegen {
                 let fd64 = self.coerce(&fd, &ft, &ValType::I64);
                 self.body_ir.push_str(&format!("  call void @pran_net_close(i64 {})\n", fd64));
                 return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_fs_write_string" | "pran_fs_append_string" => {
+                let (p, pt) = self.emit_expr(&args[0].expr)?;
+                let (d, dt) = self.emit_expr(&args[1].expr)?;
+                let (l, lt) = self.emit_expr(&args[2].expr)?;
+                let pp = self.coerce(&p, &pt, &ValType::Ptr);
+                let dp = self.coerce(&d, &dt, &ValType::Ptr);
+                let l64 = self.coerce(&l, &lt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @{}(ptr {}, ptr {}, i64 {})\n", t, name, pp, dp, l64));
+                return Ok((t, ValType::I64));
+            }
+            "pran_fs_exists" | "pran_fs_remove" | "pran_fs_mkdir" | "pran_env_has"
+            | "pran_process_exec" | "pran_str_len" => {
+                let (a0, t0) = self.emit_expr(&args[0].expr)?;
+                let p0 = self.coerce(&a0, &t0, &ValType::Ptr);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @{}(ptr {})\n", t, name, p0));
+                return Ok((t, ValType::I64));
+            }
+            "pran_env_get" => {
+                let (k, kt) = self.emit_expr(&args[0].expr)?;
+                let kp = self.coerce(&k, &kt, &ValType::Ptr);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call ptr @pran_env_get(ptr {})\n", t, kp));
+                return Ok((t, ValType::Ptr));
+            }
+            "pran_env_cwd" | "pran_stdin_read_line" => {
+                let (b, bt) = self.emit_expr(&args[0].expr)?;
+                let (c, ct) = self.emit_expr(&args[1].expr)?;
+                let bp = self.coerce(&b, &bt, &ValType::Ptr);
+                let c64 = self.coerce(&c, &ct, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @{}(ptr {}, i64 {})\n", t, name, bp, c64));
+                return Ok((t, ValType::I64));
+            }
+            "pran_process_exit" => {
+                let (c, ct) = self.emit_expr(&args[0].expr)?;
+                let c64 = self.coerce(&c, &ct, &ValType::I64);
+                self.body_ir.push_str(&format!("  call void @pran_process_exit(i64 {})\n", c64));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_eprint_str" => {
+                let (s, st) = self.emit_expr(&args[0].expr)?;
+                let sp = self.coerce(&s, &st, &ValType::Ptr);
+                self.body_ir.push_str(&format!("  call void @pran_eprint_str(ptr {})\n", sp));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_print_str" => {
+                let (s, st) = self.emit_expr(&args[0].expr)?;
+                let sp = self.coerce(&s, &st, &ValType::Ptr);
+                self.body_ir.push_str(&format!("  call void @pran_print_str(ptr {})\n", sp));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_eprint_nl" | "pran_print_nl" | "pran_stdout_flush" => {
+                self.body_ir.push_str(&format!("  call void @{}()\n", name));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_str_eq" => {
+                let (a, at) = self.emit_expr(&args[0].expr)?;
+                let (b, bt) = self.emit_expr(&args[1].expr)?;
+                let ap = self.coerce(&a, &at, &ValType::Ptr);
+                let bp = self.coerce(&b, &bt, &ValType::Ptr);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_str_eq(ptr {}, ptr {})\n", t, ap, bp));
+                return Ok((t, ValType::I64));
+            }
+            "pran_i64_to_str" => {
+                let (v, vt) = self.emit_expr(&args[0].expr)?;
+                let (b, bt) = self.emit_expr(&args[1].expr)?;
+                let (c, ct) = self.emit_expr(&args[2].expr)?;
+                let v64 = self.coerce(&v, &vt, &ValType::I64);
+                let bp = self.coerce(&b, &bt, &ValType::Ptr);
+                let c64 = self.coerce(&c, &ct, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_i64_to_str(i64 {}, ptr {}, i64 {})\n", t, v64, bp, c64));
+                return Ok((t, ValType::I64));
+            }
+            "pran_mutex_new" => {
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call ptr @pran_mutex_new()\n", t));
+                return Ok((t, ValType::Ptr));
+            }
+            "pran_mutex_lock" | "pran_mutex_unlock" | "pran_mutex_destroy" => {
+                let (m, mt) = self.emit_expr(&args[0].expr)?;
+                let mp = self.coerce(&m, &mt, &ValType::Ptr);
+                self.body_ir.push_str(&format!("  call void @{}(ptr {})\n", name, mp));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_atomic_fetch_add" => {
+                let (a, at) = self.emit_expr(&args[0].expr)?;
+                let (d, dt) = self.emit_expr(&args[1].expr)?;
+                let ap = self.coerce(&a, &at, &ValType::Ptr);
+                let d64 = self.coerce(&d, &dt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_atomic_fetch_add(ptr {}, i64 {})\n", t, ap, d64));
+                return Ok((t, ValType::I64));
+            }
+            "pran_mem_copy" => {
+                let (d, dt) = self.emit_expr(&args[0].expr)?;
+                let (s, st) = self.emit_expr(&args[1].expr)?;
+                let (n, nt) = self.emit_expr(&args[2].expr)?;
+                let dp = self.coerce(&d, &dt, &ValType::Ptr);
+                let sp = self.coerce(&s, &st, &ValType::Ptr);
+                let n64 = self.coerce(&n, &nt, &ValType::I64);
+                self.body_ir.push_str(&format!("  call void @pran_mem_copy(ptr {}, ptr {}, i64 {})\n", dp, sp, n64));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_mem_zero" => {
+                let (d, dt) = self.emit_expr(&args[0].expr)?;
+                let (n, nt) = self.emit_expr(&args[1].expr)?;
+                let dp = self.coerce(&d, &dt, &ValType::Ptr);
+                let n64 = self.coerce(&n, &nt, &ValType::I64);
+                self.body_ir.push_str(&format!("  call void @pran_mem_zero(ptr {}, i64 {})\n", dp, n64));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "pran_mem_eq" => {
+                let (a, at) = self.emit_expr(&args[0].expr)?;
+                let (b, bt) = self.emit_expr(&args[1].expr)?;
+                let (n, nt) = self.emit_expr(&args[2].expr)?;
+                let ap = self.coerce(&a, &at, &ValType::Ptr);
+                let bp = self.coerce(&b, &bt, &ValType::Ptr);
+                let n64 = self.coerce(&n, &nt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_mem_eq(ptr {}, ptr {}, i64 {})\n", t, ap, bp, n64));
+                return Ok((t, ValType::I64));
+            }
+            "pran_math_pow" => {
+                let (a, at) = self.emit_expr(&args[0].expr)?;
+                let (b, bt) = self.emit_expr(&args[1].expr)?;
+                let af = self.coerce(&a, &at, &ValType::F64);
+                let bf = self.coerce(&b, &bt, &ValType::F64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call double @pran_math_pow(double {}, double {})\n", t, af, bf));
+                return Ok((t, ValType::F64));
+            }
+            "pran_math_exp" | "pran_math_log" | "pran_math_floor" | "pran_math_ceil" => {
+                let (x, xt) = self.emit_expr(&args[0].expr)?;
+                let xf = self.coerce(&x, &xt, &ValType::F64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call double @{}(double {})\n", t, name, xf));
+                return Ok((t, ValType::F64));
+            }
+            "pran_rand_os_seed" => {
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_rand_os_seed()\n", t));
+                return Ok((t, ValType::I64));
             }
             "mem_load_i64" => {
                 let (b, bt) = self.emit_expr(&args[0].expr)?;

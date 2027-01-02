@@ -1,0 +1,42 @@
+// std.path — Zero-GC path manipulation helpers
+
+pfun path_join(out: ptr, a: ptr, b: ptr) -> i64 {
+    let alen = pran_str_len(a)
+    let blen = pran_str_len(b)
+    var pos: i64 = 0
+    if alen > 0 {
+        pran_mem_copy(out, a, alen)
+        pos = alen
+        let last = mem_load_u8(a, alen - 1)
+        if last != 47 && last != 92 {
+            mem_store_u8(out, pos, 47)
+            pos += 1
+        }
+    }
+    if blen > 0 {
+        pran_mem_copy(out + pos, b, blen)
+        pos += blen
+    }
+    mem_store_u8(out, pos, 0)
+    pos
+}
+
+pfun path_has_ext(p: ptr, ext: ptr) -> i64 {
+    let plen = pran_str_len(p)
+    let elen = pran_str_len(ext)
+    if elen == 0 || plen < elen { return 0 }
+    pran_mem_eq(p + (plen - elen), ext, elen)
+}
+
+pfun path_file_name_offset(p: ptr) -> i64 {
+    let plen = pran_str_len(p)
+    var i: i64 = plen - 1
+    while i >= 0 {
+        let ch = mem_load_u8(p, i)
+        if ch == 47 || ch == 92 {
+            return i + 1
+        }
+        i -= 1
+    }
+    0
+}

@@ -1,0 +1,64 @@
+// kv_server_v2.pran — Clean, idiomatic HTTP/1.1 KV server built on Pran v0.2 stdlib
+// Demonstrates `use std.net`, `use core.map`, `use core.str`, `use std.sync`, `use std.log`.
+// Routes:
+//   GET /get?k=<int>         -> returns stored integer value
+//   GET /set?k=<int>&v=<int> -> stores value and returns "OK"
+
+use std.net as net
+use core.map
+use core.str
+use std.sync
+use std.log
+
+pfun(io) handle_kv_request(fd: i64, store: ptr, mu: ptr, rbuf: ptr, resp: ptr, body: ptr, n: i64) {
+    if n < 14 { return }
+    let op = mem_load_u8(rbuf, 5) // 'g'=103, 's'=115
+    if op == 103 {
+        let key = str_parse_i64(rbuf, 11, n)
+        mutex_lock(mu)
+        let val = map_get(store, key)
+        mutex_unlock(mu)
+        strbuf_clear(body)
+        strbuf_push_i64(body, val)
+        let _w = net.http_write_200(fd, resp, strbuf_ptr(body), strbuf_len(body))
+    } else if op == 115 {
+        let key = str_parse_i64(rbuf, 11, n)
+        let amp = str_find_byte(rbuf, 11, n, 38)
+        if amp > 0 && amp + 3 < n {
+            let val = str_parse_i64(rbuf, amp + 3, n)
+            mutex_lock(mu)
+            map_insert(store, key, val)
+            mutex_unlock(mu)
+        }
+        let _w = net.http_write_200(fd, resp, "OK", 2)
+    } else {
+        let _w = net.http_write_404(fd)
+    }
+}
+
+pfun(io) main() {
+    let port: i64 = 19122
+    let store = map_new(65536)
+    let mu = mutex_new()
+    let rbuf = alloc_bytes(2048)
+    let resp = strbuf_new(256)
+    let body = strbuf_new(64)
+
+    let lfd = net.tcp_listen_blocking(port)
+    if lfd < 0 {
+        log_error("failed to bind TCP listener on port 19122")
+        return
+    }
+    log_info("Pran v0.2 HTTP/1.1 KV server listening on 127.0.0.1:19122")
+
+    while true {
+        let cfd = net.tcp_accept_blocking(lfd)
+        if cfd < 0 { continue }
+        while true {
+            let n = net.tcp_read(cfd, rbuf, 2048)
+            if n <= 0 { break }
+            handle_kv_request(cfd, store, mu, rbuf, resp, body, n)
+        }
+        net.tcp_close(cfd)
+    }
+}

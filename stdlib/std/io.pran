@@ -1,0 +1,9 @@
+// std.io — Standard I/O helpers (stderr, stdout flush, stdin line reading)
+
+pfun(io) eprint(s: ptr) { pran_eprint_str(s) }
+pfun(io) eprintln(s: ptr) {
+    pran_eprint_str(s)
+    pran_eprint_nl()
+}
+pfun(io) flush() { pran_stdout_flush() }
+pfun(io) read_line(buf: ptr, cap: i64) -> i64 { pran_stdin_read_line(buf, cap) }

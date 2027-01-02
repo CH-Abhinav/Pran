@@ -733,6 +733,39 @@ pub fn run_jit(
         "pran_net_read",
         "pran_net_write",
         "pran_net_close",
+        "pran_argc",
+        "pran_argv",
+        "pran_fs_write_string",
+        "pran_fs_append_string",
+        "pran_fs_exists",
+        "pran_fs_remove",
+        "pran_fs_mkdir",
+        "pran_env_get",
+        "pran_env_has",
+        "pran_env_cwd",
+        "pran_process_exit",
+        "pran_process_exec",
+        "pran_eprint_str",
+        "pran_eprint_nl",
+        "pran_stdout_flush",
+        "pran_stdin_read_line",
+        "pran_str_len",
+        "pran_str_eq",
+        "pran_i64_to_str",
+        "pran_mutex_new",
+        "pran_mutex_lock",
+        "pran_mutex_unlock",
+        "pran_mutex_destroy",
+        "pran_atomic_fetch_add",
+        "pran_mem_copy",
+        "pran_mem_zero",
+        "pran_mem_eq",
+        "pran_math_pow",
+        "pran_math_exp",
+        "pran_math_log",
+        "pran_math_floor",
+        "pran_math_ceil",
+        "pran_rand_os_seed",
     ];
     for sym in rt_syms {
         if let Ok(s) = unsafe { lib.get::<*const u8>(sym.as_bytes()) } {
@@ -1511,6 +1544,48 @@ fn compile_expr_i64(
                 }
                 "std.net.close" | "pran_net_close" => {
                     return call_rt_i64(fb, module, "pran_net_close", &vals, false);
+                }
+                "sys.args.count" | "pran_argc" => {
+                    return call_rt_i64(fb, module, "pran_argc", &[], true);
+                }
+                "sys.args.get" | "pran_argv" => {
+                    return call_rt_i64(fb, module, "pran_argv", &vals, true);
+                }
+                "std.fs.read_to_string" | "pran_fs_read_to_string" => {
+                    return call_rt_i64(fb, module, "pran_fs_read_to_string", &vals, true);
+                }
+                "pran_fs_write_string"
+                | "pran_fs_append_string"
+                | "pran_fs_exists"
+                | "pran_fs_remove"
+                | "pran_fs_mkdir"
+                | "pran_file_size"
+                | "pran_env_get"
+                | "pran_env_has"
+                | "pran_env_cwd"
+                | "pran_process_exec"
+                | "pran_stdin_read_line"
+                | "pran_str_len"
+                | "pran_str_eq"
+                | "pran_i64_to_str"
+                | "pran_mutex_new"
+                | "pran_atomic_fetch_add"
+                | "pran_mem_eq"
+                | "pran_rand_os_seed" => {
+                    return call_rt_i64(fb, module, &name, &vals, true);
+                }
+                "pran_process_exit"
+                | "pran_eprint_str"
+                | "pran_eprint_nl"
+                | "pran_print_str"
+                | "pran_print_nl"
+                | "pran_stdout_flush"
+                | "pran_mutex_lock"
+                | "pran_mutex_unlock"
+                | "pran_mutex_destroy"
+                | "pran_mem_copy"
+                | "pran_mem_zero" => {
+                    return call_rt_i64(fb, module, &name, &vals, false);
                 }
                 _ => {}
             }

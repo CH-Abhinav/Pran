@@ -5,7 +5,7 @@ pub mod runtime_laws;
 pub mod tooling;
 
 pub use backend::{cranelift as codegen_cranelift, jvm_lift, llvm as codegen_llvm};
-pub use frontend::{ast, diag, lexer, mono, parser, sema};
+pub use frontend::{ast, diag, lexer, modules, mono, parser, sema};
 pub use runtime_laws::adaptive;
 pub use tooling::{fmt, lsp, serve};
 
@@ -403,6 +403,8 @@ fn check_source_to_diag(
 ) -> Result<Vec<jvm_lift::LiftedJvmMethod>, diag::Diagnostic> {
     let ast_prog =
         parser::Parser::parse_str(src).map_err(|e| diag::from_error_message(&e, file, src))?;
+    let ast_prog = modules::resolve_program(ast_prog, source_dir)
+        .map_err(|e| diag::from_error_message(&e, file, src))?;
     let mono_prog =
         mono::monomorphize(ast_prog).map_err(|e| diag::from_error_message(&e, file, src))?;
     sema::check_program(
@@ -559,6 +561,7 @@ fn real_main() -> Result<(), String> {
         return Ok(());
     }
 
+    let ast_prog = modules::resolve_program(ast_prog, &source_dir)?;
     let mono_prog = mono::monomorphize(ast_prog)?;
     let lifted_jvm = sema::check_program(
         &mono_prog,

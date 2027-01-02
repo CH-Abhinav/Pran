@@ -1,0 +1,13 @@
+// std.fs — Portable filesystem operations (pfun(io) enforced via E0106)
+
+pfun(io) read_to_string(path: ptr) -> ptr { pran_fs_read_to_string(path) }
+pfun(io) write_string(path: ptr, data: ptr, len: i64) -> i64 {
+    pran_fs_write_string(path, data, len)
+}
+pfun(io) append_string(path: ptr, data: ptr, len: i64) -> i64 {
+    pran_fs_append_string(path, data, len)
+}
+pfun(io) exists(path: ptr) -> i64 { pran_fs_exists(path) }
+pfun(io) file_size(path: ptr) -> i64 { pran_file_size(path) }
+pfun(io) remove(path: ptr) -> i64 { pran_fs_remove(path) }
+pfun(io) mkdir(path: ptr) -> i64 { pran_fs_mkdir(path) }

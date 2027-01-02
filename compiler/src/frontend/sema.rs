@@ -281,9 +281,17 @@ fn is_io_call(name: &str) -> bool {
         || name.starts_with("std.io.")
         || name.starts_with("std.http.")
         || name.starts_with("std.net.")
+        || name.starts_with("std.env.")
+        || name.starts_with("std.process.")
+        || name.starts_with("std.log.")
         || name.starts_with("pran_net_")
         || name.starts_with("pran_fs_")
         || name.starts_with("pran_http_")
+        || name.starts_with("pran_env_")
+        || name.starts_with("pran_process_")
+        || name.starts_with("pran_eprint_")
+        || name.starts_with("pran_stdin_")
+        || name.starts_with("pran_stdout_")
 }
 
 fn is_gc_call(name: &str) -> bool {
@@ -547,6 +555,12 @@ fn check_expr(ctx: &mut FnCtx, expr: &Expr) -> Result<(), String> {
                         if sig.kind == FnKind::Fun && !sig.is_extern {
                             return Err(format!(
                                 "[E0101] pfun soundness violation in '{}' at {}:{}: cannot call GC fun '{}' from pfun",
+                                ctx.f.name, span.line, span.col, cname
+                            ));
+                        }
+                        if sig.kind == FnKind::Pfun && sig.allow_io && !sig.is_extern && !ctx.f.pfun_mod.allow_io {
+                            return Err(format!(
+                                "[E0106] pfun soundness violation in '{}' at {}:{}: I/O call '{}' requires pfun(io)",
                                 ctx.f.name, span.line, span.col, cname
                             ));
                         }

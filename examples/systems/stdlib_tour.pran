@@ -1,0 +1,163 @@
+// stdlib_tour.pran — End-to-end tour of Pran v0.2's embedded .pran standard library
+// Works natively with zero Cargo and zero GCC under `--bundle=jit-nogc` or `--bundle=nogc`!
+
+use core.math.{clamp_i64, gcd_i64, isqrt_i64, lerp_i64}
+use core.hash
+use core.rand
+use core.bytes
+use core.str
+use core.vec
+use core.map
+use core.ring
+use core.pool
+use core.sort
+use core.json
+use std.env
+use std.time
+use std.fs
+use std.path
+use std.sync
+use std.channel
+use std.log
+
+pfun assert_eq(got: i64, expected: i64, fails: ptr) {
+    if got != expected {
+        mem_store_i64(fails, 0, mem_load_i64(fails, 0) + 1)
+    }
+}
+
+pfun(io) main() {
+    let t0 = now_ns()
+    let fails = alloc_bytes(8)
+    mem_store_i64(fails, 0, 0)
+
+    // 1. core.math
+    assert_eq(clamp_i64(150, 0, 100), 100, fails)
+    assert_eq(gcd_i64(48, 18), 6, fails)
+    assert_eq(isqrt_i64(144), 12, fails)
+    assert_eq(lerp_i64(10, 110, 1, 4), 35, fails)
+    assert_eq(core.math.pow_i64(2, 10), 1024, fails)
+
+    // 2. core.hash & core.rand
+    let h1 = fnv1a_str("pran-v0.2")
+    let h2 = fnv1a_str("pran-v0.2")
+    assert_eq(h1 == h2, 1, fails)
+    let rng = rng_new(1337)
+    let r0 = rng_range(rng, 100)
+    assert_eq(r0 >= 0 && r0 < 100, 1, fails)
+    rng_free(rng)
+
+    // 3. core.bytes
+    let bbuf = alloc_bytes(32)
+    bytes_store_u32_le(bbuf, 0, 305419896)
+    assert_eq(bytes_load_u32_le(bbuf, 0), 305419896, fails)
+    free_bytes(bbuf)
+
+    // 4. core.str (StrBuf + zero-copy scanners)
+    let sb = strbuf_new(32)
+    strbuf_push_str(sb, "pran=")
+    strbuf_push_i64(sb, 42)
+    assert_eq(str_eq(strbuf_ptr(sb), "pran=42"), 1, fails)
+    assert_eq(str_starts_with(strbuf_ptr(sb), "pran="), 1, fails)
+    assert_eq(str_parse_i64(strbuf_ptr(sb), 5, strbuf_len(sb)), 42, fails)
+
+    // 5. core.vec (VecI64 auto-grow + core.sort)
+    let v = vec_i64_new(8)
+    var i: i64 = 0
+    while i < 20 {
+        vec_i64_push(v, 20 - i)
+        i += 1
+    }
+    assert_eq(vec_i64_len(v), 20, fails)
+    sort_i64(vec_i64_data(v), vec_i64_len(v))
+    assert_eq(is_sorted_i64(vec_i64_data(v), vec_i64_len(v)), 1, fails)
+    assert_eq(binary_search_i64(vec_i64_data(v), vec_i64_len(v), 13), 12, fails)
+    vec_i64_free(v)
+
+    // 6. core.map (FlatMap auto-rehash + tombstones)
+    let m = map_new(16)
+    i = 0
+    while i < 40 {
+        map_insert(m, i, i * 10 + 7)
+        i += 1
+    }
+    assert_eq(map_len(m), 40, fails)
+    assert_eq(map_get(m, 25), 257, fails)
+    assert_eq(map_remove(m, 25), 1, fails)
+    assert_eq(map_contains(m, 25), 0, fails)
+    assert_eq(map_len(m), 39, fails)
+    map_free(m)
+
+    // 7. core.ring
+    let q = ring_new(16)
+    let _p1 = ring_push(q, 111)
+    let _p2 = ring_push(q, 222)
+    assert_eq(ring_len(q), 2, fails)
+    assert_eq(ring_pop(q), 111, fails)
+    assert_eq(ring_pop(q), 222, fails)
+    ring_free(q)
+
+    // 8. core.pool (generational UAF/DF safe pool)
+    let p = pool_new(16, 32)
+    let ph = pool_alloc(p)
+    let _ps = pool_set(p, ph, 0, 9001)
+    assert_eq(pool_get(p, ph, 0), 9001, fails)
+    assert_eq(pool_free(p, ph), 0, fails)
+    assert_eq(pool_get(p, ph, 0), -1, fails)
+    pool_destroy(p)
+
+    // 9. core.json
+    let j = "{{\"id\": 77, \"score\": -12}}"
+    assert_eq(json_scan_i64(j, str_len(j), "id", 0), 77, fails)
+    assert_eq(json_scan_i64(j, str_len(j), "score", 0), -12, fails)
+
+    // 10. std.fs & std.path
+    let tmp_path = "pran_stdlib_tour_tmp.txt"
+    let _w = write_string(tmp_path, strbuf_ptr(sb), strbuf_len(sb))
+    assert_eq(exists(tmp_path), 1, fails)
+    let read_back = read_to_string(tmp_path)
+    assert_eq(str_eq(read_back, "pran=42"), 1, fails)
+    assert_eq(remove(tmp_path), 0, fails)
+    assert_eq(exists(tmp_path), 0, fails)
+    strbuf_free(sb)
+
+    let pbuf = alloc_bytes(128)
+    let _plen = path_join(pbuf, "dir", "file.pran")
+    assert_eq(path_has_ext(pbuf, ".pran"), 1, fails)
+    free_bytes(pbuf)
+
+    // 11. std.env
+    let _ac = args_count()
+    let cbuf = alloc_bytes(512)
+    assert_eq(cwd(cbuf, 512) > 0, 1, fails)
+    free_bytes(cbuf)
+
+    // 12. std.sync (Mutex + Atomic) & std.channel
+    let mu = mutex_new()
+    mutex_lock(mu)
+    let ctr = alloc_bytes(8)
+    mem_store_i64(ctr, 0, 10)
+    let prev = atomic_fetch_add(ctr, 5)
+    assert_eq(prev, 10, fails)
+    assert_eq(atomic_load(ctr), 15, fails)
+    free_bytes(ctr)
+    mutex_unlock(mu)
+    mutex_destroy(mu)
+
+    let ch = chan_new(16)
+    let _cs = chan_send(ch, 555)
+    assert_eq(chan_recv(ch), 555, fails)
+    chan_destroy(ch)
+
+    let n_fails = mem_load_i64(fails, 0)
+    free_bytes(fails)
+    let dt_ms = elapsed_ms(t0)
+
+    if n_fails == 0 {
+        log_info("stdlib_tour: ALL 12 MODULE GROUPS PASSED")
+        println("stdlib_tour: PASS fails=0 elapsed_ms={dt_ms}")
+    } else {
+        log_error("stdlib_tour: FAILED")
+        println("stdlib_tour: FAIL fails={n_fails}")
+    }
+}

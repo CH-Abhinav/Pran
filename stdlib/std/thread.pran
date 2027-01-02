@@ -1,0 +1,13 @@
+// std.thread — OS threads and compile-time-checked linear ownership spawn
+
+pfun thread_spawn(fn_addr: ptr, arg: ptr) -> i64 {
+    pran_thread_spawn(fn_addr, arg)
+}
+
+pfun thread_spawn_owned(fn_addr: ptr, handle: ptr) -> i64 {
+    pran_thread_spawn_owned(fn_addr, handle)
+}
+
+pfun thread_join(tid: i64) -> i64 {
+    pran_thread_join(tid)
+}

@@ -1,0 +1,11 @@
+// main.pran — Verifies local multi-file `use math_helper` + embedded `use core.math`
+
+use math_helper
+use core.math.{clamp_i64}
+
+pfun(io) main() {
+    let a = math_helper.square_plus(6, 6)
+    let b = cube(3)
+    let c = clamp_i64(a + b, 0, 60)
+    println("multi_file: a={a} b={b} c={c}")
+}

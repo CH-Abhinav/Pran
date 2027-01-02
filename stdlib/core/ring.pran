@@ -1,0 +1,55 @@
+// core.ring — Zero-GC fixed-capacity circular ring buffer (i64 elements)
+
+// Header layout (i64 slots): [0]=buf ptr, [1]=cap (pow2), [2]=mask, [3]=head, [4]=tail
+pfun ring_new(min_cap: i64) -> ptr {
+    var cap: i64 = 16
+    while cap < min_cap {
+        cap = cap << 1
+    }
+    let r = alloc_bytes(40)
+    let buf = alloc_bytes(cap * 8)
+    mem_store_i64(r, 0, buf)
+    mem_store_i64(r, 1, cap)
+    mem_store_i64(r, 2, cap - 1)
+    mem_store_i64(r, 3, 0)
+    mem_store_i64(r, 4, 0)
+    r
+}
+
+pfun ring_push(r: ptr, val: i64) -> i64 {
+    let buf = mem_load_i64(r, 0)
+    let cap = mem_load_i64(r, 1)
+    let mask = mem_load_i64(r, 2)
+    let head = mem_load_i64(r, 3)
+    let tail = mem_load_i64(r, 4)
+    if head - tail >= cap {
+        return 0
+    }
+    mem_store_i64(buf, head & mask, val)
+    mem_store_i64(r, 3, head + 1)
+    1
+}
+
+pfun ring_pop(r: ptr) -> i64 {
+    let buf = mem_load_i64(r, 0)
+    let mask = mem_load_i64(r, 2)
+    let head = mem_load_i64(r, 3)
+    let tail = mem_load_i64(r, 4)
+    if tail >= head {
+        return 0
+    }
+    let val = mem_load_i64(buf, tail & mask)
+    mem_store_i64(r, 4, tail + 1)
+    val
+}
+
+pfun ring_len(r: ptr) -> i64 {
+    let h = mem_load_i64(r, 3)
+    let t = mem_load_i64(r, 4)
+    h - t
+}
+
+pfun ring_free(r: ptr) {
+    free_bytes(mem_load_i64(r, 0))
+    free_bytes(r)
+}

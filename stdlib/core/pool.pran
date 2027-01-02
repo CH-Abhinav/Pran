@@ -1,0 +1,29 @@
+// core.pool — Generational safe object pool wrapping PranDequePool (UAF & DF trapped)
+
+pfun pool_new(capacity: i64, slot_bytes: i64) -> ptr {
+    pran_pool_new(capacity, slot_bytes)
+}
+
+pfun pool_alloc(p: ptr) -> i64 {
+    pran_pool_alloc(p)
+}
+
+pfun pool_free(p: ptr, handle: i64) -> i64 {
+    pran_pool_free(p, handle)
+}
+
+pfun pool_get(p: ptr, handle: i64, field_off: i64) -> i64 {
+    pran_pool_get_i64(p, handle, field_off)
+}
+
+pfun pool_set(p: ptr, handle: i64, field_off: i64, val: i64) -> i64 {
+    pran_pool_set_i64(p, handle, field_off, val)
+}
+
+pfun pool_live(p: ptr) -> i64 {
+    pran_pool_live(p)
+}
+
+pfun pool_destroy(p: ptr) {
+    pran_pool_destroy(p)
+}
