@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env sh
+set -eu
 
 REPO="${PRAN_REPO:-CH-Abhinav/Pran}"
 PRAN_HOME="${PRAN_HOME:-$HOME/.pran}"
