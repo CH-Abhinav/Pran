@@ -1,4 +1,7 @@
+#ifndef _WIN32
 #define _GNU_SOURCE
+#endif
+#include "pran_rt.h"
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -9,11 +12,59 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
 #include <time.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <malloc.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET pran_sock_t;
+#define PRAN_INVALID_SOCK INVALID_SOCKET
+#define pran_sock_close(s) closesocket(s)
+#define pran_sock_shutdown(s) shutdown((s), SD_BOTH)
+static void pran_ensure_winsock(void) {
+    static _Atomic int inited = 0;
+    if (atomic_load_explicit(&inited, memory_order_acquire) == 0) {
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        atomic_store_explicit(&inited, 1, memory_order_release);
+    }
+}
+static int pran_aligned_alloc_raw(void **out, size_t align, size_t size) {
+    void *p = _aligned_malloc(size, align);
+    if (!p) return ENOMEM;
+    *out = p;
+    return 0;
+}
+static void pran_aligned_free_raw(void *ptr) {
+    _aligned_free(ptr);
+}
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#ifdef __linux__
+#include <sys/epoll.h>
+#endif
 #include <unistd.h>
+typedef int pran_sock_t;
+#define PRAN_INVALID_SOCK (-1)
+#define pran_sock_close(s) close(s)
+#define pran_sock_shutdown(s) shutdown((s), SHUT_RDWR)
+static void pran_ensure_winsock(void) {}
+static int pran_aligned_alloc_raw(void **out, size_t align, size_t size) {
+    return posix_memalign(out, align, size);
+}
+static void pran_aligned_free_raw(void *ptr) {
+    free(ptr);
+}
+#endif
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
@@ -33,12 +84,8 @@
 #define PRAN_GC_FLAG_OPAQUE 8U
 
 /* ========================================================================= */
-/* 1. Forward declarations                                                   */
+/* 1. Forward declarations (see pran_rt.h)                                   */
 /* ========================================================================= */
-
-#ifndef PRAN_NO_GC
-void pran_gc_register_bucket_region(void *base, size_t size);
-#endif
 
 /* ========================================================================= */
 /* 2. TLS O(1) Bump Bucket Arena (64 MiB default, 64-byte aligned)           */
@@ -66,7 +113,7 @@ static size_t align_up_64(size_t n) {
 static PranTlsBucket *ensure_tls_bucket(void) {
     if (__builtin_expect(g_tls_bucket.base == NULL, 0)) {
         void *ptr = NULL;
-        if (posix_memalign(&ptr, 64, PRAN_BUCKET_CAP) != 0 || !ptr) {
+        if (pran_aligned_alloc_raw(&ptr, 64, PRAN_BUCKET_CAP) != 0 || !ptr) {
             fprintf(stderr, "pran_rt: failed to allocate TLS bucket (%llu bytes)\n",
                     (unsigned long long)PRAN_BUCKET_CAP);
             abort();
@@ -115,8 +162,8 @@ void *pran_bucket_alloc(size_t bytes) {
     PranTlsBucket *b = ensure_tls_bucket();
     size_t sz = align_up_64(bytes == 0 ? 64 : bytes);
     if (__builtin_expect(b->top + sz > b->cap, 0)) {
-        fprintf(stderr, "pran_rt: bucket overflow (requested %zu, used %zu, cap %zu)\n",
-                sz, b->top, b->cap);
+        fprintf(stderr, "pran_rt: bucket overflow (requested %llu, used %llu, cap %llu)\n",
+                (unsigned long long)sz, (unsigned long long)b->top, (unsigned long long)b->cap);
         abort();
     }
     void *ptr = b->base + b->top;
@@ -137,7 +184,13 @@ void pran_replay_assert(int cond, const char *fn_name, int64_t code, int64_t arg
     }
     const char *safe_fn = (fn_name && fn_name[0]) ? fn_name : "unknown";
     char path[256];
+#ifdef _WIN32
+    const char *tmp = getenv("TEMP");
+    if (!tmp || !tmp[0]) tmp = ".";
+    snprintf(path, sizeof(path), "%s\\pran_%s.replay", tmp, safe_fn);
+#else
     snprintf(path, sizeof(path), "/tmp/pran_%s.replay", safe_fn);
+#endif
     FILE *f = fopen(path, "wb");
     if (f) {
         PranTlsBucket *b = ensure_tls_bucket();
@@ -145,11 +198,11 @@ void pran_replay_assert(int cond, const char *fn_name, int64_t code, int64_t arg
         fprintf(f, "fn=%s\n", safe_fn);
         fprintf(f, "code=%lld\n", (long long)code);
         fprintf(f, "arg0=%lld\n", (long long)arg0);
-        fprintf(f, "bucket_used=%zu\n", b->top);
-        fprintf(f, "bucket_peak=%zu\n", b->peak);
+        fprintf(f, "bucket_used=%llu\n", (unsigned long long)b->top);
+        fprintf(f, "bucket_peak=%llu\n", (unsigned long long)b->peak);
         size_t dump = b->top < 4096 ? b->top : 4096;
         if (dump > 0) {
-            fprintf(f, "bucket_hex_len=%zu\n", dump);
+            fprintf(f, "bucket_hex_len=%llu\n", (unsigned long long)dump);
             for (size_t i = 0; i < dump; i++) {
                 fprintf(f, "%02x", b->base[i]);
             }
@@ -171,8 +224,9 @@ void *pran_alloc_aligned(size_t bytes, size_t align) {
     if ((a & (a - 1)) != 0) a = 64;
     size_t sz = bytes == 0 ? a : bytes;
     void *ptr = NULL;
-    if (posix_memalign(&ptr, a, sz) != 0 || !ptr) {
-        fprintf(stderr, "pran_rt: aligned alloc failed (%zu bytes, align %zu)\n", sz, a);
+    if (pran_aligned_alloc_raw(&ptr, a, sz) != 0 || !ptr) {
+        fprintf(stderr, "pran_rt: aligned alloc failed (%llu bytes, align %llu)\n",
+                (unsigned long long)sz, (unsigned long long)a);
         abort();
     }
     memset(ptr, 0, sz);
@@ -180,7 +234,7 @@ void *pran_alloc_aligned(size_t bytes, size_t align) {
 }
 
 void pran_free_aligned(void *ptr) {
-    free(ptr);
+    pran_aligned_free_raw(ptr);
 }
 
 void *pran_slab_alloc(size_t elem_size, size_t count) {
@@ -189,7 +243,7 @@ void *pran_slab_alloc(size_t elem_size, size_t count) {
 }
 
 void pran_slab_free(void *ptr) {
-    free(ptr);
+    pran_aligned_free_raw(ptr);
 }
 
 /* ========================================================================= */
@@ -247,8 +301,8 @@ const void *pran_ring_get(void *rp, size_t idx) {
 void pran_ring_free(void *rp) {
     PranContractRing *r = (PranContractRing *)rp;
     if (!r) return;
-    free(r->buf);
-    free(r);
+    pran_aligned_free_raw(r->buf);
+    pran_aligned_free_raw(r);
 }
 
 /* ========================================================================= */
@@ -419,17 +473,31 @@ int64_t pran_json_get_i64(const char *json, const char *key) {
 }
 
 int64_t pran_clock_ns(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER freq = {0};
+    LARGE_INTEGER counter;
+    if (freq.QuadPart == 0) {
+        QueryPerformanceFrequency(&freq);
+    }
+    QueryPerformanceCounter(&counter);
+    return (int64_t)((counter.QuadPart * 1000000000LL) / freq.QuadPart);
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+#endif
 }
 
 void pran_sleep_us(int64_t us) {
     if (us <= 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)((us + 999LL) / 1000LL));
+#else
     struct timespec ts;
     ts.tv_sec = us / 1000000LL;
     ts.tv_nsec = (us % 1000000LL) * 1000LL;
     nanosleep(&ts, NULL);
+#endif
 }
 
 void pran_panic_err(const char *msg) {
@@ -514,7 +582,7 @@ static int g_gc_storm_alloc_sz = 256;
 static void ensure_nursery_locked(void) {
     if (!g_nursery_base) {
         void *ptr = NULL;
-        if (posix_memalign(&ptr, 64, g_nursery_cap) != 0 || !ptr) {
+        if (pran_aligned_alloc_raw(&ptr, 64, g_nursery_cap) != 0 || !ptr) {
             fprintf(stderr, "pran_rt: nursery alloc failed\n");
             abort();
         }
@@ -874,16 +942,16 @@ int pran_telemetry_json_gc(char *buf, size_t cap, void *ctx) {
         buf, cap,
         "{\"gc_cycles\":%lld,\"minor_cycles\":%lld,\"major_cycles\":%lld,"
         "\"live_bytes\":%lld,\"freed_bytes\":%lld,\"bucket_used\":%lld,"
-        "\"bucket_regions_bytes\":%zu,\"fills\":%lld,\"rejected\":%lld,"
+        "\"bucket_regions_bytes\":%llu,\"fills\":%lld,\"rejected\":%lld,"
         "\"matched_vol\":%lld,\"total_fees\":%lld,\"rules_loaded\":%lld}",
         (long long)cycles, (long long)minor, (long long)major,
-        (long long)live, (long long)freed, (long long)bucket, bbytes,
+        (long long)live, (long long)freed, (long long)bucket, (unsigned long long)bbytes,
         (long long)fills, (long long)rej, (long long)vol,
         (long long)fees, (long long)rules);
 }
 
 static _Atomic int g_http_running = 0;
-static int g_http_fd = -1;
+static pran_sock_t g_http_fd = PRAN_INVALID_SOCK;
 static pthread_t g_http_thread;
 static void *g_http_metrics_ctx = NULL;
 
@@ -891,14 +959,18 @@ static void *pran_http_worker(void *arg) {
     (void)arg;
     while (atomic_load_explicit(&g_http_running, memory_order_relaxed)) {
         struct sockaddr_in cli;
-        socklen_t clilen = sizeof(cli);
-        int cfd = accept(g_http_fd, (struct sockaddr *)&cli, &clilen);
-        if (cfd < 0) {
+        socklen_t clilen = (socklen_t)sizeof(cli);
+        pran_sock_t cfd = accept(g_http_fd, (struct sockaddr *)&cli, &clilen);
+        if (cfd == PRAN_INVALID_SOCK) {
             if (!atomic_load_explicit(&g_http_running, memory_order_relaxed)) break;
             continue;
         }
         char req[512];
+#ifdef _WIN32
+        int n = recv(cfd, req, (int)(sizeof(req) - 1), 0);
+#else
         ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+#endif
         if (n > 0) {
             req[n] = '\0';
             char body[1024];
@@ -911,9 +983,13 @@ static void *pran_http_worker(void *arg) {
                 "Content-Length: %d\r\n"
                 "Connection: close\r\n\r\n%s",
                 blen, body);
+#ifdef _WIN32
+            (void)send(cfd, resp, rlen, 0);
+#else
             (void)send(cfd, resp, (size_t)rlen, 0);
+#endif
         }
-        close(cfd);
+        pran_sock_close(cfd);
     }
     return NULL;
 }
@@ -922,26 +998,31 @@ int pran_http_start(int port, void *metrics_ctx) {
     if (atomic_exchange(&g_http_running, 1) == 1) {
         return 0;
     }
+    pran_ensure_winsock();
     g_http_metrics_ctx = metrics_ctx;
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
+    pran_sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == PRAN_INVALID_SOCK) {
         atomic_store(&g_http_running, 0);
         return -1;
     }
     int opt = 1;
+#ifdef _WIN32
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, (int)sizeof(opt));
+#else
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+#endif
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons((uint16_t)port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        close(fd);
+    if (bind(fd, (struct sockaddr *)&addr, (int)sizeof(addr)) < 0) {
+        pran_sock_close(fd);
         atomic_store(&g_http_running, 0);
         return -1;
     }
     if (listen(fd, 16) < 0) {
-        close(fd);
+        pran_sock_close(fd);
         atomic_store(&g_http_running, 0);
         return -1;
     }
@@ -952,10 +1033,10 @@ int pran_http_start(int port, void *metrics_ctx) {
 
 void pran_http_stop(void) {
     if (atomic_exchange(&g_http_running, 0) == 1) {
-        if (g_http_fd >= 0) {
-            shutdown(g_http_fd, SHUT_RDWR);
-            close(g_http_fd);
-            g_http_fd = -1;
+        if (g_http_fd != PRAN_INVALID_SOCK) {
+            pran_sock_shutdown(g_http_fd);
+            pran_sock_close(g_http_fd);
+            g_http_fd = PRAN_INVALID_SOCK;
         }
         pthread_join(g_http_thread, NULL);
     }
@@ -1065,11 +1146,11 @@ int64_t pran_pool_live(void *pp) {
 void pran_pool_destroy(void *pp) {
     PranDequePool *p = (PranDequePool *)pp;
     if (!p) return;
-    free(p->slots);
-    free(p->gens);
-    free(p->alive);
-    free(p->free_deque);
-    free(p);
+    pran_aligned_free_raw(p->slots);
+    pran_aligned_free_raw(p->gens);
+    pran_aligned_free_raw(p->alive);
+    pran_aligned_free_raw(p->free_deque);
+    pran_aligned_free_raw(p);
 }
 
 /* ========================================================================= */
@@ -1139,6 +1220,147 @@ int64_t pran_chan_recv(void *cp) {
 void pran_chan_destroy(void *cp) {
     PranChannel *c = (PranChannel *)cp;
     if (!c) return;
-    free(c->buf);
-    free(c);
+    pran_aligned_free_raw(c->buf);
+    pran_aligned_free_raw(c);
+}
+
+/* ========================================================================= */
+/* 14. std.net: TCP + epoll / blocking networking (SO_REUSEPORT ready)       */
+/* ========================================================================= */
+
+static void pran_net_set_nb(pran_sock_t fd) {
+#ifdef _WIN32
+    u_long mode = 1;
+    ioctlsocket(fd, FIONBIO, &mode);
+    int one = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, (int)sizeof(one));
+#else
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    int one = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#endif
+}
+
+int64_t pran_net_listen(int64_t port) {
+    pran_ensure_winsock();
+    pran_sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == PRAN_INVALID_SOCK) return -1;
+    int one = 1;
+#ifdef _WIN32
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, (int)sizeof(one));
+#else
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+#ifdef SO_REUSEPORT
+    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
+#endif
+#endif
+    pran_net_set_nb(fd);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((uint16_t)port);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) { pran_sock_close(fd); return -1; }
+    if (listen(fd, 512) < 0) { pran_sock_close(fd); return -1; }
+    return (int64_t)fd;
+}
+
+int64_t pran_net_accept(int64_t lfd) {
+    pran_sock_t cfd = accept((pran_sock_t)lfd, NULL, NULL);
+    if (cfd == PRAN_INVALID_SOCK) return -1;
+    pran_net_set_nb(cfd);
+    return (int64_t)cfd;
+}
+
+int64_t pran_net_epoll_create(void) {
+#ifdef __linux__
+    return (int64_t)epoll_create1(0);
+#else
+    return -1;
+#endif
+}
+
+int64_t pran_net_epoll_add(int64_t epfd, int64_t fd) {
+#ifdef __linux__
+    struct epoll_event ev;
+    ev.events = EPOLLIN;
+    ev.data.fd = (int)fd;
+    return (int64_t)epoll_ctl((int)epfd, EPOLL_CTL_ADD, (int)fd, &ev);
+#else
+    (void)epfd; (void)fd;
+    return -1;
+#endif
+}
+
+int64_t pran_net_epoll_wait(int64_t epfd, int64_t *out_fds, int64_t max_ev) {
+#ifdef __linux__
+    struct epoll_event evs[64];
+    int cap = max_ev > 64 ? 64 : (int)max_ev;
+    int n = epoll_wait((int)epfd, evs, cap, 50);
+    for (int i = 0; i < n; i++) out_fds[i] = (int64_t)evs[i].data.fd;
+    return (int64_t)n;
+#else
+    (void)epfd; (void)out_fds; (void)max_ev;
+    return -1;
+#endif
+}
+
+int64_t pran_net_read(int64_t fd, uint8_t *buf, int64_t cap) {
+#ifdef _WIN32
+    return (int64_t)recv((pran_sock_t)fd, (char *)buf, (int)cap, 0);
+#else
+    return (int64_t)recv((int)fd, buf, (size_t)cap, 0);
+#endif
+}
+
+int64_t pran_net_write(int64_t fd, const uint8_t *buf, int64_t len) {
+#ifdef _WIN32
+    return (int64_t)send((pran_sock_t)fd, (const char *)buf, (int)len, 0);
+#else
+#ifdef MSG_NOSIGNAL
+    return (int64_t)send((int)fd, buf, (size_t)len, MSG_NOSIGNAL);
+#else
+    return (int64_t)send((int)fd, buf, (size_t)len, 0);
+#endif
+#endif
+}
+
+void pran_net_close(int64_t fd) {
+    pran_sock_close((pran_sock_t)fd);
+}
+
+int64_t pran_net_listen_blocking(int64_t port) {
+    pran_ensure_winsock();
+    pran_sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == PRAN_INVALID_SOCK) return -1;
+    int one = 1;
+#ifdef _WIN32
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, (int)sizeof(one));
+#else
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+#ifdef SO_REUSEPORT
+    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
+#endif
+#endif
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((uint16_t)port);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) { pran_sock_close(fd); return -1; }
+    if (listen(fd, 512) < 0) { pran_sock_close(fd); return -1; }
+    return (int64_t)fd;
+}
+
+int64_t pran_net_accept_blocking(int64_t lfd) {
+    pran_sock_t cfd = accept((pran_sock_t)lfd, NULL, NULL);
+    if (cfd == PRAN_INVALID_SOCK) return -1;
+    int one = 1;
+#ifdef _WIN32
+    setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, (int)sizeof(one));
+#else
+    setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#endif
+    return (int64_t)cfd;
 }

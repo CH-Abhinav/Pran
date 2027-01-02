@@ -1,0 +1,24 @@
+[package]
+name = "pran"
+version = "0.2.0"
+edition = "2021"
+
+[lib]
+name = "pran"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pranc"
+path = "src/bin/pranc.rs"
+
+[[bin]]
+name = "pran"
+path = "src/bin/pran.rs"
+
+[dependencies]
+cranelift-codegen = "0.116"
+cranelift-frontend = "0.116"
+cranelift-jit = "0.116"
+cranelift-module = "0.116"
+cranelift-native = "0.116"
+libloading = "0.8"

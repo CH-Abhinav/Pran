@@ -1,0 +1,15 @@
+fun main() {
+    let p = pran_pool_new(64, 32)
+    let h1 = pran_pool_alloc(p)
+    let _s1 = pran_pool_set_i64(p, h1, 0, 4242)
+    let v1 = pran_pool_get_i64(p, h1, 0)
+    let f1 = pran_pool_free(p, h1)
+    let uaf = pran_pool_get_i64(p, h1, 0)
+    let df = pran_pool_free(p, h1)
+    let h2 = pran_pool_alloc(p)
+    let _s2 = pran_pool_set_i64(p, h2, 0, 777)
+    let stale_after_reuse = pran_pool_get_i64(p, h1, 0)
+    let v2 = pran_pool_get_i64(p, h2, 0)
+    pran_pool_destroy(p)
+    println("v1={v1} f1={f1} uaf={uaf} df={df} stale={stale_after_reuse} v2={v2}")
+}

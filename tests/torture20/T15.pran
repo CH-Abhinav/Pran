@@ -1,0 +1,8 @@
+pfun clash(mut a: Slice[f32], mut b: Slice[f32]) {
+    a[0] = 1.0f32
+    b[0] = 2.0f32
+}
+fun main() {
+    var s = Slab[f32](16)
+    clash(mut s, mut s)
+}

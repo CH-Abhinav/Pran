@@ -438,6 +438,16 @@ impl LlvmCodegen {
             "declare i64 @pran_chan_recv(ptr)",
             "declare i64 @pran_chan_try_recv(ptr, ptr)",
             "declare void @pran_chan_destroy(ptr)",
+            "declare i64 @pran_net_listen(i64)",
+            "declare i64 @pran_net_accept(i64)",
+            "declare i64 @pran_net_listen_blocking(i64)",
+            "declare i64 @pran_net_accept_blocking(i64)",
+            "declare i64 @pran_net_epoll_create()",
+            "declare i64 @pran_net_epoll_add(i64, i64)",
+            "declare i64 @pran_net_epoll_wait(i64, ptr, i64)",
+            "declare i64 @pran_net_read(i64, ptr, i64)",
+            "declare i64 @pran_net_write(i64, ptr, i64)",
+            "declare void @pran_net_close(i64)",
         ];
         for d in decls {
             self.out.push_str(d);
@@ -997,6 +1007,7 @@ impl LlvmCodegen {
 
     fn emit_block(&mut self, blk: &Block) -> Result<Option<(String, ValType)>, String> {
         let defer_base = self.defers.len();
+        let saved_locals = self.locals.clone();
         for s in &blk.stmts {
             if self.terminated {
                 break;
@@ -1009,6 +1020,7 @@ impl LlvmCodegen {
                 tail = Some(self.emit_expr(t)?);
             }
         }
+        self.locals = saved_locals;
         self.defers.truncate(defer_base);
         Ok(tail)
     }
@@ -1262,9 +1274,52 @@ impl LlvmCodegen {
                 Ok(("0".to_string(), ValType::I64))
             }
             Expr::Binary { op, lhs, rhs, .. } => {
-                let (lv, lt) = self.emit_expr(lhs)?;
-                let (rv, rt) = self.emit_expr(rhs)?;
-                self.emit_binop(*op, &lv, &lt, &rv, &rt)
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let res_alloca = self.emit_alloca("i1");
+                    let (lv, lt) = self.emit_expr(lhs)?;
+                    let l1 = self.coerce(&lv, &lt, &ValType::I1);
+                    let rhs_lbl = self.next_lbl("sc_rhs");
+                    let short_lbl = self.next_lbl("sc_short");
+                    let end_lbl = self.next_lbl("sc_end");
+                    if *op == BinOp::And {
+                        self.body_ir.push_str(&format!(
+                            "  br i1 {}, label %{}, label %{}\n",
+                            l1, rhs_lbl, short_lbl
+                        ));
+                    } else {
+                        self.body_ir.push_str(&format!(
+                            "  br i1 {}, label %{}, label %{}\n",
+                            l1, short_lbl, rhs_lbl
+                        ));
+                    }
+                    self.body_ir.push_str(&format!("{}:\n", short_lbl));
+                    self.terminated = false;
+                    let short_val = if *op == BinOp::And { "0" } else { "1" };
+                    self.body_ir
+                        .push_str(&format!("  store i1 {}, ptr {}\n", short_val, res_alloca));
+                    self.body_ir.push_str(&format!("  br label %{}\n", end_lbl));
+
+                    self.body_ir.push_str(&format!("{}:\n", rhs_lbl));
+                    self.terminated = false;
+                    let (rv, rt) = self.emit_expr(rhs)?;
+                    let r1 = self.coerce(&rv, &rt, &ValType::I1);
+                    if !self.terminated {
+                        self.body_ir
+                            .push_str(&format!("  store i1 {}, ptr {}\n", r1, res_alloca));
+                        self.body_ir.push_str(&format!("  br label %{}\n", end_lbl));
+                    }
+
+                    self.body_ir.push_str(&format!("{}:\n", end_lbl));
+                    self.terminated = false;
+                    let out = self.next_tmp();
+                    self.body_ir
+                        .push_str(&format!("  {} = load i1, ptr {}\n", out, res_alloca));
+                    Ok((out, ValType::I1))
+                } else {
+                    let (lv, lt) = self.emit_expr(lhs)?;
+                    let (rv, rt) = self.emit_expr(rhs)?;
+                    self.emit_binop(*op, &lv, &lt, &rv, &rt)
+                }
             }
             Expr::Unary { op, expr, .. } => {
                 let (v, vt) = self.emit_expr(expr)?;
@@ -1479,6 +1534,37 @@ impl LlvmCodegen {
                     return Ok((cur, ValType::Struct(name.clone())));
                 }
                 Ok(("0".to_string(), ValType::I64))
+            }
+            Expr::ArrayLit { elems, .. } => {
+                let n = elems.len().max(1);
+                let mut evaluated: Vec<(String, ValType)> = Vec::with_capacity(elems.len());
+                for e in elems {
+                    evaluated.push(self.emit_expr(e)?);
+                }
+                let elem_vt = evaluated
+                    .first()
+                    .map(|(_, t)| match t {
+                        ValType::F32 => ValType::F32,
+                        ValType::F64 => ValType::F64,
+                        ValType::Ptr => ValType::Ptr,
+                        _ => ValType::I64,
+                    })
+                    .unwrap_or(ValType::I64);
+                let elem_llvm = elem_vt.llvm();
+                let arr_ptr = self.next_tmp();
+                self.entry_allocas
+                    .push_str(&format!("  {} = alloca [{} x {}]\n", arr_ptr, n, elem_llvm));
+                for (idx, (v, vt)) in evaluated.iter().enumerate() {
+                    let cv = self.coerce(v, vt, &elem_vt);
+                    let gp = self.next_tmp();
+                    self.body_ir.push_str(&format!(
+                        "  {} = getelementptr {}, ptr {}, i64 {}\n",
+                        gp, elem_llvm, arr_ptr, idx
+                    ));
+                    self.body_ir
+                        .push_str(&format!("  store {} {}, ptr {}\n", elem_llvm, cv, gp));
+                }
+                Ok((arr_ptr, ValType::Ptr))
             }
             Expr::Block(b) => Ok(self.emit_block(b)?.unwrap_or(("0".to_string(), ValType::Void))),
             Expr::If {
@@ -2398,6 +2484,101 @@ impl LlvmCodegen {
                 self.body_ir.push_str(&format!("  {} = load i8, ptr {}\n", u, gp));
                 self.body_ir.push_str(&format!("  {} = zext i8 {} to i64\n", r, u));
                 return Ok((r, ValType::I64));
+            }
+            "mem_store_u8" => {
+                let (b, bt) = self.emit_expr(&args[0].expr)?;
+                let (i, it) = self.emit_expr(&args[1].expr)?;
+                let (v, vt) = self.emit_expr(&args[2].expr)?;
+                let bp = self.coerce(&b, &bt, &ValType::Ptr);
+                let i64v = self.coerce(&i, &it, &ValType::I64);
+                let v64 = self.coerce(&v, &vt, &ValType::I64);
+                let gp = self.next_tmp();
+                let u8v = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = getelementptr i8, ptr {}, i64 {}\n", gp, bp, i64v));
+                self.body_ir.push_str(&format!("  {} = trunc i64 {} to i8\n", u8v, v64));
+                self.body_ir.push_str(&format!("  store i8 {}, ptr {}\n", u8v, gp));
+                return Ok(("0".to_string(), ValType::Void));
+            }
+            "std.net.listen" | "pran_net_listen" => {
+                let (p, pt) = self.emit_expr(&args[0].expr)?;
+                let p64 = self.coerce(&p, &pt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_listen(i64 {})\n", t, p64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.accept" | "pran_net_accept" => {
+                let (fd, ft) = self.emit_expr(&args[0].expr)?;
+                let fd64 = self.coerce(&fd, &ft, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_accept(i64 {})\n", t, fd64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.listen_blocking" | "pran_net_listen_blocking" => {
+                let (p, pt) = self.emit_expr(&args[0].expr)?;
+                let p64 = self.coerce(&p, &pt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_listen_blocking(i64 {})\n", t, p64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.accept_blocking" | "pran_net_accept_blocking" => {
+                let (fd, ft) = self.emit_expr(&args[0].expr)?;
+                let fd64 = self.coerce(&fd, &ft, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_accept_blocking(i64 {})\n", t, fd64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.epoll_create" | "pran_net_epoll_create" => {
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_epoll_create()\n", t));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.epoll_add" | "pran_net_epoll_add" => {
+                let (e, et) = self.emit_expr(&args[0].expr)?;
+                let (fd, ft) = self.emit_expr(&args[1].expr)?;
+                let e64 = self.coerce(&e, &et, &ValType::I64);
+                let fd64 = self.coerce(&fd, &ft, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_epoll_add(i64 {}, i64 {})\n", t, e64, fd64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.epoll_wait" | "pran_net_epoll_wait" => {
+                let (e, et) = self.emit_expr(&args[0].expr)?;
+                let (buf, bt) = self.emit_expr(&args[1].expr)?;
+                let (m, mt) = self.emit_expr(&args[2].expr)?;
+                let e64 = self.coerce(&e, &et, &ValType::I64);
+                let bp = self.coerce(&buf, &bt, &ValType::Ptr);
+                let m64 = self.coerce(&m, &mt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_epoll_wait(i64 {}, ptr {}, i64 {})\n", t, e64, bp, m64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.read" | "pran_net_read" => {
+                let (fd, ft) = self.emit_expr(&args[0].expr)?;
+                let (buf, bt) = self.emit_expr(&args[1].expr)?;
+                let (c, ct) = self.emit_expr(&args[2].expr)?;
+                let fd64 = self.coerce(&fd, &ft, &ValType::I64);
+                let bp = self.coerce(&buf, &bt, &ValType::Ptr);
+                let c64 = self.coerce(&c, &ct, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_read(i64 {}, ptr {}, i64 {})\n", t, fd64, bp, c64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.write" | "pran_net_write" => {
+                let (fd, ft) = self.emit_expr(&args[0].expr)?;
+                let (buf, bt) = self.emit_expr(&args[1].expr)?;
+                let (l, lt) = self.emit_expr(&args[2].expr)?;
+                let fd64 = self.coerce(&fd, &ft, &ValType::I64);
+                let bp = self.coerce(&buf, &bt, &ValType::Ptr);
+                let l64 = self.coerce(&l, &lt, &ValType::I64);
+                let t = self.next_tmp();
+                self.body_ir.push_str(&format!("  {} = call i64 @pran_net_write(i64 {}, ptr {}, i64 {})\n", t, fd64, bp, l64));
+                return Ok((t, ValType::I64));
+            }
+            "std.net.close" | "pran_net_close" => {
+                let (fd, ft) = self.emit_expr(&args[0].expr)?;
+                let fd64 = self.coerce(&fd, &ft, &ValType::I64);
+                self.body_ir.push_str(&format!("  call void @pran_net_close(i64 {})\n", fd64));
+                return Ok(("0".to_string(), ValType::Void));
             }
             "mem_load_i64" => {
                 let (b, bt) = self.emit_expr(&args[0].expr)?;

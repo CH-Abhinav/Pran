@@ -1,0 +1,8 @@
+fun main() {
+    let h = pran_adaptive_new(4, 4, 500, 10000)
+    let ok_pfun = pran_adaptive_register_rule(h, 0, r"pfun r0(x: i64) -> i64 { x * 3 + 1 }", 10)
+    let bad_fun = pran_adaptive_register_rule(h, 1, r"fun bad(x: i64) -> i64 { x * 3 + 1 }", 10)
+    let v = pran_adaptive_exec(h, 0, 10, 100, 10000)
+    pran_adaptive_destroy(h)
+    println("ok={ok_pfun} bad={bad_fun} v={v}")
+}

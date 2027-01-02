@@ -25,7 +25,7 @@ pfun step_particles(mut px: Slice[f32], in vx: Slice[f32], dt: f32) -> f64 {
 }
 
 fun main() {
-    let text = std.fs.read_to_string("examples/sim.json")
+    let text = std.fs.read_to_string("examples/systems/sim.json")
     let dt = std.json.get_f64(text, "dt") as f32
     var world = Slab[Particle](1024)
     for i in 0..1024 {

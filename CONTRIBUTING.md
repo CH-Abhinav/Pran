@@ -8,46 +8,51 @@ Thanks for checking out Pran! The entire compiler + runtime + adaptive engine is
   .pran source
        │
        ▼
-  src/lexer.rs             Tokens, raw/interp strings, size literals, Go-style auto `;`
+  compiler/src/frontend/lexer.rs   Tokens, raw/interp strings, size literals, Go-style auto `;`
        │
        ▼
-  src/parser.rs            Recursive-descent LL(1) parser → src/ast.rs
+  compiler/src/frontend/parser.rs  Recursive-descent LL(1) parser → ast.rs
        │
        ▼
-  src/mono.rs              Monomorphizer + `const for` compile-time unrolling
+  compiler/src/frontend/mono.rs    Monomorphizer + `const for` compile-time unrolling
        │
        ▼
-  src/sema.rs              Static soundness verifier (E0101–E0112), @checkfree, @gpu, linear moves
-       │                   └─ src/jvm_lift.rs (pure-leaf JVM .class/.jar verifier & lifter)
+  compiler/src/frontend/sema.rs    Static soundness verifier (E0101–E0112), @checkfree, @gpu, linear moves
+       │                            └─ compiler/src/backend/jvm_lift.rs (pure-leaf JVM .class/.jar verifier & lifter)
        │
-       ├──► src/codegen_llvm.rs       LLVM IR AOT (--bundle=aot|nogc, wasm, nvptx, amdgpu, --lib)
-       │         └─ links embedded runtime/pran_rt.c (Slabs, Buckets, 2-Gen GC, DequePool, Channel)
+       ├──► compiler/src/backend/llvm.rs       LLVM IR AOT (--bundle=aot|nogc, wasm, nvptx, amdgpu, --lib)
+       │         └─ links prebuilt libpran_rt_*.{a,lib} (fallback: embedded runtime/pran_rt.c + pran_rt.h)
        │
-       └──► src/codegen_cranelift.rs  Cranelift 0.116 JIT (--bundle=jit|jit-nogc)
-                 └─ src/adaptive.rs   Paper 1 & 2 laws (Algorithm1, ShadowTax, LightConeODE, Lindy)
+       └──► compiler/src/backend/cranelift.rs  Cranelift 0.116 JIT (--bundle=jit|jit-nogc)
+                 ├─ loads prebuilt {libpran_rt_*.so,pran_rt_*.dll,libpran_rt_*.dylib} (zero gcc!)
+                 └─ compiler/src/runtime_laws/adaptive.rs  (Algorithm1, ShadowTax, LightConeODE, Lindy)
 
   Developer UX:
-    src/diag.rs   Colored caret diagnostics + `--json` output
-    src/fmt.rs    Canonical idempotent formatter (`pran fmt`)
-    src/lsp.rs    Zero-dep stdio JSON-RPC LSP (`pran lsp`)
-    src/lib.rs    Unified CLI (`pran` & `pranc`), `pran serve`, embedded runtime cache
+    compiler/src/frontend/diag.rs  Colored caret diagnostics + `--json` output
+    compiler/src/tooling/fmt.rs    Canonical idempotent formatter (`pran fmt`)
+    compiler/src/tooling/lsp.rs    Zero-dep stdio JSON-RPC LSP (`pran lsp`)
+    compiler/src/tooling/serve.rs  Built-in static HTTP/WASM dev server (`pran serve`)
+    compiler/src/lib.rs            Unified CLI (`pran` & `pranc`) + runtime resolver
 ```
 
 ## Local Setup & Tests
 
-- **Windows (unit tests, JIT, `fmt`, `lsp`, `serve`):**
+- **Windows (unit tests, prebuilt DLL JIT, `fmt`, `lsp`, `serve`):**
   ```powershell
+  powershell -ExecutionPolicy Bypass -File runtime\build_rt.ps1
   cargo test --release
   .\target\release\pran.exe test
   ```
-- **Linux / WSL2 (full LLVM/WASM/GPU/AMDGPU/JVM matrix):**
+- **Linux / WSL2 (full LLVM/WASM/GPU/AMDGPU/JVM + Torture20 matrix):**
   ```bash
   sudo apt-get install -y llvm lld gcc default-jdk-headless binutils jq
-  bash scripts/repro_benchmarks.sh
+  bash runtime/build_rt.sh dist/lib
+  bash scripts/verify_all.sh
+  bash scripts/run_torture20.sh
   ```
 
 ## Contribution Checklist
 1. Keep changes minimal, well-scoped, and free of compiler warnings (`cargo test --release` must compile cleanly).
-2. Add a unit test in the relevant module (`src/adaptive.rs`, `src/fmt.rs`, `src/lsp.rs`, `src/lib.rs`) or a negative fixture in `tests/err_*.pran`.
-3. If you touch `runtime/pran_rt.c`, verify both GC mode and `-DPRAN_NO_GC` compile with `-std=c11 -O3 -Wall -Wextra`.
+2. Add a unit test in the relevant module (`compiler/src/runtime_laws/adaptive.rs`, `compiler/src/tooling/fmt.rs`, `compiler/src/tooling/lsp.rs`, `compiler/src/lib.rs`), a negative fixture in `tests/negative/err_*.pran`, or a parity case in `tests/torture20/`.
+3. If you touch `runtime/pran_rt.c` or `runtime/pran_rt.h`, verify both GC mode and `-DPRAN_NO_GC` compile with zero warnings via `runtime/build_rt.sh` (Linux/macOS) and `runtime/build_rt.ps1` (Windows).
 4. See [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md) for beginner-friendly starter tasks.

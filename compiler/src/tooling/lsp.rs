@@ -312,10 +312,13 @@ mod tests {
         assert!(ok_res[0].contains("textDocument/publishDiagnostics"));
         assert!(ok_res[0].contains("\"diagnostics\":[]"));
 
-        // Invalid document (tests/err_alias.pran) -> E0104 diagnostic with why & fix
-        let bad_src = std::fs::read_to_string("tests/err_alias.pran").unwrap();
+        // Invalid document (tests/negative/err_alias.pran) -> E0104 diagnostic with why & fix
+        let bad_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("tests/negative/err_alias.pran");
+        let bad_src = std::fs::read_to_string(&bad_path).unwrap();
         let did_open_bad = format!(
-            "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":\"file:///tests/err_alias.pran\",\"text\":\"{}\"}}}}}}",
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":\"file:///tests/negative/err_alias.pran\",\"text\":\"{}\"}}}}}}",
             json_escape(&bad_src)
         );
         let bad_res = srv.handle_message(&did_open_bad);

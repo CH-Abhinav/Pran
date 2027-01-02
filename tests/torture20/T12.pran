@@ -1,0 +1,2 @@
+pfun bad() { std.gc.collect() }
+fun main() { bad() }

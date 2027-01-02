@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, "feat/*"]
   pull_request:
     branches: [main, master]
 
@@ -10,9 +10,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-and-verify:
+  linux:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,19 +31,16 @@ jobs:
       - name: Cache Cargo registry & target
         uses: Swatinem/rust-cache@v2
 
-      - name: Verify C11 runtime (GC and PRAN_NO_GC)
-        run: |
-          mkdir -p /tmp/pran_rt_ci
-          gcc -std=c11 -O3 -Wall -Wextra -c runtime/pran_rt.c -o /tmp/pran_rt_ci/rt_gc.o
-          gcc -std=c11 -O3 -Wall -Wextra -DPRAN_NO_GC -c runtime/pran_rt.c -o /tmp/pran_rt_ci/rt_nogc.o
+      - name: Prebuild C11 runtime libraries (.a and .so, zero warnings)
+        run: bash runtime/build_rt.sh dist/lib
 
       - name: Build pran & pranc (release)
         run: cargo build --release
 
       - name: Build FastMath.jar fixture
         run: |
-          javac examples/FastMath.java
-          jar cf examples/FastMath.jar -C examples FastMath.class
+          javac examples/targets/FastMath.java
+          jar cf examples/targets/FastMath.jar -C examples/targets FastMath.class
 
       - name: Run Rust compiler unit tests
         run: cargo test --release
@@ -52,22 +48,76 @@ jobs:
       - name: Run pran test & fmt --check smoke test
         run: |
           ./target/release/pran test
-          cp examples/pjson.pran /tmp/fmt_smoke.pran
+          cp examples/systems/pjson.pran /tmp/fmt_smoke.pran
           ./target/release/pran fmt /tmp/fmt_smoke.pran
           ./target/release/pran fmt /tmp/fmt_smoke.pran --check
+
+      - name: Verify zero-gcc prebuilt JIT execution from /tmp
+        run: |
+          rm -rf /tmp/pran_dist_test
+          mkdir -p /tmp/pran_dist_test/bin /tmp/pran_dist_test/lib
+          cp target/release/pran target/release/pranc /tmp/pran_dist_test/bin/
+          cp dist/lib/* /tmp/pran_dist_test/lib/
+          PATH=/usr/bin:/bin /tmp/pran_dist_test/bin/pran run tests/torture20/T01.pran --bundle=jit | grep -q "ans=676511"
 
       - name: Run full verification suite
         run: bash scripts/verify_all.sh
 
+      - name: Run Torture20 AOT-vs-JIT parity, soundness & zero-leak suite
+        run: bash scripts/run_torture20.sh
+
       - name: Build and inspect target artifacts & zero-GC/JVM/pjson symbols
         run: |
-          ./target/release/pranc build examples/nogc_cli.pran --bundle=nogc --release -o /tmp/nogc_cli
-          ./target/release/pranc build examples/jvm_lift_demo.pran --bundle=nogc --release -o /tmp/jvm_lift_demo
-          ./target/release/pranc build examples/pjson.pran --bundle=nogc --release -o /tmp/pjson
+          ./target/release/pranc build examples/basics/nogc_cli.pran --bundle=nogc --release -o /tmp/nogc_cli
+          ./target/release/pranc build examples/targets/jvm_lift_demo.pran --bundle=nogc --release -o /tmp/jvm_lift_demo
+          ./target/release/pranc build examples/systems/pjson.pran --bundle=nogc --release -o /tmp/pjson
           test "$(nm /tmp/pjson | grep -c 'pran_gc_' || true)" -eq 0
-          ./target/release/pranc build examples/wasm_and_lib.pran --target=wasm -o /tmp/wasm_and_lib.wasm
-          ./target/release/pranc build examples/wasm_particles.pran --target=wasm -o /tmp/particles.wasm
-          ./target/release/pranc build examples/wasm_and_lib.pran --lib -o /tmp/libpran_demo.so
-          ./target/release/pranc build examples/gpu_saxpy.pran --target=gpu -o /tmp/gpu_saxpy.ptx
-          ./target/release/pranc build examples/gpu_saxpy.pran --target=amdgpu -o /tmp/gpu_saxpy.s
+          ./target/release/pranc build examples/targets/wasm_and_lib.pran --target=wasm -o /tmp/wasm_and_lib.wasm
+          ./target/release/pranc build examples/targets/wasm_particles.pran --target=wasm -o /tmp/particles.wasm
+          ./target/release/pranc build examples/targets/wasm_and_lib.pran --lib -o /tmp/libpran_demo.so
+          ./target/release/pranc build examples/targets/gpu_saxpy.pran --target=gpu -o /tmp/gpu_saxpy.ptx
+          ./target/release/pranc build examples/targets/gpu_saxpy.pran --target=amdgpu -o /tmp/gpu_saxpy.s
           bash scripts/check_artifacts.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Prebuild Windows runtime libraries (.a, .lib, .dll)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File runtime\build_rt.ps1
+
+      - name: Build & test pran on Windows (release)
+        shell: pwsh
+        run: |
+          cargo test --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify prebuilt DLL JIT execution without gcc on PATH
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:TEMP "pran_win_dist"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path "$stage\bin", "$stage\lib" | Out-Null
+          Copy-Item target\release\pran.exe, target\release\pranc.exe "$stage\bin\"
+          Copy-Item dist\lib\* "$stage\lib\"
+          $oldPath = $env:PATH
+          try {
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            $out = & "$stage\bin\pran.exe" run tests\torture20\T01.pran --bundle=jit
+            Write-Host "JIT output: $out"
+            if ($out -notmatch "ans=676511") { throw "Unexpected JIT output: $out" }
+          } finally {
+            $env:PATH = $oldPath
+          }

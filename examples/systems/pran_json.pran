@@ -1,10 +1,11 @@
-// Real zero-copy UTF-8 JSON byte scanner under concurrent GC storm
+// Real zero-copy UTF-8 JSON byte scanner (scans raw JSONL bytes with zero heap allocation)
 pfun scan_json_bytes(buf: ptr, total_bytes: i64) -> i64 {
     var pos: i64 = 0
     var sum: i64 = 0
     while pos < total_bytes {
         let ch = mem_load_u8(buf, pos)
         if ch == 58 {
+            // ':' found -> parse following unsigned decimal integer directly from UTF-8 bytes
             pos += 1
             var val: i64 = 0
             while pos < total_bytes {
@@ -25,14 +26,12 @@ pfun scan_json_bytes(buf: ptr, total_bytes: i64) -> i64 {
 }
 
 fun main() {
-    std.gc.storm_start(256)
-    let raw = std.fs.read_to_string("examples/events.jsonl")
+    // Load real JSON fixture from disk and scan it 10,000 times (zero-copy byte scan)
+    let raw = std.fs.read_to_string("examples/systems/events.jsonl")
     let sz = 44
     var total: i64 = 0
     for _i in 0..10000 {
         total += scan_json_bytes(raw, sz)
     }
-    let cycles = std.gc.cycles()
-    std.gc.storm_stop()
-    println("pran_json_scanner_storm checksum={total} gc_cycles={cycles}")
+    println("pran_json_scanner checksum={total}")
 }

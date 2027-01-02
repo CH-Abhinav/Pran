@@ -1,16 +1,13 @@
 #![allow(dead_code)]
-pub mod adaptive;
-pub mod ast;
-pub mod codegen_cranelift;
-pub mod codegen_llvm;
-pub mod diag;
-pub mod fmt;
-pub mod jvm_lift;
-pub mod lexer;
-pub mod lsp;
-pub mod mono;
-pub mod parser;
-pub mod sema;
+pub mod backend;
+pub mod frontend;
+pub mod runtime_laws;
+pub mod tooling;
+
+pub use backend::{cranelift as codegen_cranelift, jvm_lift, llvm as codegen_llvm};
+pub use frontend::{ast, diag, lexer, mono, parser, sema};
+pub use runtime_laws::adaptive;
+pub use tooling::{fmt, lsp, serve};
 
 use std::env;
 use std::fs;
@@ -58,6 +55,17 @@ fn parse_cli() -> Result<Cli, String> {
         );
     }
     let cmd = args[0].clone();
+    if cmd == "--version" || cmd == "-V" || cmd == "version" {
+        println!("pran {}", env!("CARGO_PKG_VERSION"));
+        process::exit(0);
+    }
+    if cmd == "--help" || cmd == "-h" || cmd == "help" {
+        println!(
+            "pran {} — two-tier systems programming language\n\nusage: pran <new|test|build|run|check|fmt|lsp|serve> [args...]\n\noptions:\n  --bundle=aot|nogc|jit|jit-nogc   select runtime/execution tier\n  --dev | --release                debug checks or release optimization\n  --target=wasm|gpu|amdgpu         cross-compile target\n  --lib                            build shared C-ABI library + header\n  --emit=llvm|ast                  inspect compiler IR or AST\n  --json                           machine-readable diagnostics\n  -o <path>                        output artifact path\n  --link <file.c>                  link extra C source/object\n  -V, --version                    print version",
+            env!("CARGO_PKG_VERSION")
+        );
+        process::exit(0);
+    }
     if cmd == "test" || cmd == "lsp" || (cmd == "serve" && args.len() < 2) {
         let input = if cmd == "serve" {
             "web".to_string()
@@ -174,7 +182,84 @@ fn parse_cli() -> Result<Cli, String> {
     })
 }
 
-const EMBEDDED_RUNTIME_C: &str = include_str!("../runtime/pran_rt.c");
+const EMBEDDED_RUNTIME_C: &str = include_str!("../../runtime/pran_rt.c");
+const EMBEDDED_RUNTIME_H: &str = include_str!("../../runtime/pran_rt.h");
+
+fn runtime_lib_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(exe) = env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            // Installed layout: <prefix>/bin/pran + <prefix>/lib/libpran_rt_*
+            dirs.push(exe_dir.join("..").join("lib"));
+            // Flat / side-by-side layout: <dir>/pran + <dir>/lib/libpran_rt_*
+            dirs.push(exe_dir.join("lib"));
+            dirs.push(exe_dir.to_path_buf());
+        }
+    }
+    // Local repo development fallback (after running runtime/build_rt.*)
+    dirs.push(PathBuf::from("dist").join("lib"));
+    dirs
+}
+
+/// Look up a precompiled shared runtime library shipped alongside `pran`
+/// (`libpran_rt_*.so` on Linux, `pran_rt_*.dll` on Windows, `libpran_rt_*.dylib` on macOS).
+pub fn find_prebuilt_runtime_shared(no_gc: bool) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let names: &[&str] = if no_gc {
+        &["pran_rt_nogc.dll"]
+    } else {
+        &["pran_rt_gc.dll"]
+    };
+    #[cfg(target_os = "macos")]
+    let names: &[&str] = if no_gc {
+        &["libpran_rt_nogc.dylib"]
+    } else {
+        &["libpran_rt_gc.dylib"]
+    };
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let names: &[&str] = if no_gc {
+        &["libpran_rt_nogc.so"]
+    } else {
+        &["libpran_rt_gc.so"]
+    };
+
+    for dir in runtime_lib_search_dirs() {
+        for name in names {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Look up a precompiled static runtime library shipped alongside `pran`
+/// (`libpran_rt_*.a` on Unix, `pran_rt_*.lib` or `libpran_rt_*.a` on Windows).
+pub fn find_prebuilt_runtime_static(no_gc: bool) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let names: &[&str] = if no_gc {
+        &["pran_rt_nogc.lib", "libpran_rt_nogc.a"]
+    } else {
+        &["pran_rt_gc.lib", "libpran_rt_gc.a"]
+    };
+    #[cfg(not(target_os = "windows"))]
+    let names: &[&str] = if no_gc {
+        &["libpran_rt_nogc.a"]
+    } else {
+        &["libpran_rt_gc.a"]
+    };
+
+    for dir in runtime_lib_search_dirs() {
+        for name in names {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
 
 fn pran_rt_cache_dir() -> PathBuf {
     #[cfg(windows)]
@@ -215,9 +300,13 @@ fn find_runtime_c() -> PathBuf {
             return c;
         }
     }
-    // Self-contained single-binary fallback: materialize embedded pran_rt.c once into global cache
+    // Self-contained single-binary fallback: materialize embedded pran_rt.c + pran_rt.h once into global cache
     let dir = pran_rt_cache_dir();
     let _ = fs::create_dir_all(&dir);
+    let hdr_path = dir.join("pran_rt.h");
+    if !hdr_path.exists() {
+        let _ = fs::write(&hdr_path, EMBEDDED_RUNTIME_H);
+    }
     let hash = fnv1a_64(EMBEDDED_RUNTIME_C.as_bytes());
     let cached_c = dir.join(format!("pran_rt_{:016x}.c", hash));
     if !cached_c.exists() {
@@ -242,7 +331,9 @@ fn ensure_cached_runtime_obj(runtime_c: &Path, no_gc: bool, dev: bool) -> Result
     let need_build = !obj_path.exists();
     if need_build {
         let mut cmd = Command::new("gcc");
-        cmd.args(["-std=c11", "-fPIC", "-c"]);
+        cmd.args(["-std=c11", "-c"]);
+        #[cfg(not(windows))]
+        cmd.arg("-fPIC");
         cmd.arg(if dev { "-O0" } else { "-O3" });
         if no_gc {
             cmd.arg("-DPRAN_NO_GC");
@@ -281,80 +372,6 @@ pub fn cli_main() {
         eprintln!("pranc error: {}", e);
         process::exit(1);
     }
-}
-
-fn cmd_serve(dir: &str, port: u16) -> Result<(), String> {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-
-    let root = Path::new(dir)
-        .canonicalize()
-        .map_err(|e| format!("failed to open serve directory '{}': {}", dir, e))?;
-    let addr = format!("127.0.0.1:{}", port);
-    let listener = TcpListener::bind(&addr)
-        .map_err(|e| format!("failed to bind {}: {}", addr, e))?;
-    println!("pran serve: http://{} -> {}", addr, root.display());
-
-    for stream in listener.incoming() {
-        let mut stream = match stream {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
-        let mut buf = [0u8; 4096];
-        let n = match stream.read(&mut buf) {
-            Ok(n) if n > 0 => n,
-            _ => continue,
-        };
-        let req = String::from_utf8_lossy(&buf[..n]);
-        let req_path = req
-            .lines()
-            .next()
-            .and_then(|l| l.split_whitespace().nth(1))
-            .unwrap_or("/")
-            .split('?')
-            .next()
-            .unwrap_or("/");
-        let rel = if req_path == "/" {
-            "index.html"
-        } else {
-            req_path.trim_start_matches('/')
-        };
-        if rel.contains("..") {
-            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\n\r\nForbidden");
-            continue;
-        }
-        let target = root.join(rel);
-        let Ok(canon) = target.canonicalize() else {
-            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot Found");
-            continue;
-        };
-        if !canon.starts_with(&root) || !canon.is_file() {
-            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot Found");
-            continue;
-        }
-        let Ok(body) = fs::read(&canon) else {
-            let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 5\r\n\r\nError");
-            continue;
-        };
-        let ctype = match canon.extension().and_then(|e| e.to_str()).unwrap_or("") {
-            "html" | "htm" => "text/html; charset=utf-8",
-            "wasm" => "application/wasm",
-            "js" => "application/javascript; charset=utf-8",
-            "css" => "text/css; charset=utf-8",
-            "json" => "application/json",
-            "svg" => "image/svg+xml",
-            "png" => "image/png",
-            _ => "application/octet-stream",
-        };
-        let hdr = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            ctype,
-            body.len()
-        );
-        let _ = stream.write_all(hdr.as_bytes());
-        let _ = stream.write_all(&body);
-    }
-    Ok(())
 }
 
 fn cmd_new(name: &str) -> Result<(), String> {
@@ -401,17 +418,17 @@ fn check_source_to_diag(
 
 fn cmd_test(json_out: bool) -> Result<(), String> {
     let cases: &[(&str, &str)] = &[
-        ("tests/err_alias.pran", "E0104"),
-        ("tests/err_budget.pran", "E0105"),
-        ("tests/err_checkfree.pran", "E0108"),
-        ("tests/err_escape.pran", "E0103"),
-        ("tests/err_gpu_illegal.pran", "E0109"),
-        ("tests/err_jvm_nonleaf.pran", "E0110"),
-        ("tests/err_match_arity.pran", "E0112"),
-        ("tests/err_match_nonexhaustive.pran", "E0112"),
-        ("tests/err_pub_read.pran", "E0112"),
-        ("tests/err_thread_uaf.pran", "E0111"),
-        ("tests/err_try_exit.pran", "E0112"),
+        ("tests/negative/err_alias.pran", "E0104"),
+        ("tests/negative/err_budget.pran", "E0105"),
+        ("tests/negative/err_checkfree.pran", "E0108"),
+        ("tests/negative/err_escape.pran", "E0103"),
+        ("tests/negative/err_gpu_illegal.pran", "E0109"),
+        ("tests/negative/err_jvm_nonleaf.pran", "E0110"),
+        ("tests/negative/err_match_arity.pran", "E0112"),
+        ("tests/negative/err_match_nonexhaustive.pran", "E0112"),
+        ("tests/negative/err_pub_read.pran", "E0112"),
+        ("tests/negative/err_thread_uaf.pran", "E0111"),
+        ("tests/negative/err_try_exit.pran", "E0112"),
     ];
     let mut passed = 0usize;
     let mut failed = 0usize;
@@ -420,7 +437,9 @@ fn cmd_test(json_out: bool) -> Result<(), String> {
         if !Path::new(path).exists() {
             continue;
         }
-        if path == "tests/err_jvm_nonleaf.pran" && !Path::new("examples/FastMath.jar").exists() {
+        if path == "tests/negative/err_jvm_nonleaf.pran"
+            && !Path::new("examples/targets/FastMath.jar").exists()
+        {
             continue;
         }
         let src = fs::read_to_string(path).map_err(|e| format!("failed to read '{}': {}", path, e))?;
@@ -483,7 +502,7 @@ fn real_main() -> Result<(), String> {
             .find_map(|a| a.strip_prefix("--port="))
             .and_then(|p| p.parse::<u16>().ok())
             .unwrap_or(8000);
-        return cmd_serve(&cli.input, port);
+        return serve::cmd_serve(&cli.input, port);
     }
     if cli.cmd == "fmt" {
         let src = fs::read_to_string(&cli.input)
@@ -681,16 +700,23 @@ fn real_main() -> Result<(), String> {
                 )?;
             }
 
-            let rt_obj = ensure_cached_runtime_obj(&runtime_c, no_gc, cli.dev)?;
+            let rt_lib = match find_prebuilt_runtime_static(no_gc) {
+                Some(prebuilt) => prebuilt,
+                None => ensure_cached_runtime_obj(&runtime_c, no_gc, cli.dev)?,
+            };
             let mut gcc = Command::new("gcc");
             if cli.is_lib {
                 gcc.arg("-shared");
             }
-            gcc.arg(&obj_path).arg(&rt_obj);
+            gcc.arg(&obj_path).arg(&rt_lib);
             for link in &cli.extra_links {
                 gcc.arg(link);
             }
-            gcc.arg("-o").arg(&out_path).args(["-lm", "-lpthread"]);
+            gcc.arg("-o").arg(&out_path);
+            #[cfg(windows)]
+            gcc.args(["-lm", "-lpthread", "-lws2_32"]);
+            #[cfg(not(windows))]
+            gcc.args(["-lm", "-lpthread"]);
             let res = gcc
                 .output()
                 .map_err(|e| format!("failed to run gcc linker: {}", e))?;
@@ -915,29 +941,33 @@ mod tests {
     #[test]
     fn test_check_json_all_err_files() {
         let cases: &[(&str, &str)] = &[
-            ("tests/err_alias.pran", "E0104"),
-            ("tests/err_budget.pran", "E0105"),
-            ("tests/err_checkfree.pran", "E0108"),
-            ("tests/err_escape.pran", "E0103"),
-            ("tests/err_gpu_illegal.pran", "E0109"),
-            ("tests/err_jvm_nonleaf.pran", "E0110"),
-            ("tests/err_match_arity.pran", "E0112"),
-            ("tests/err_match_nonexhaustive.pran", "E0112"),
-            ("tests/err_pub_read.pran", "E0112"),
-            ("tests/err_thread_uaf.pran", "E0111"),
-            ("tests/err_try_exit.pran", "E0112"),
+            ("tests/negative/err_alias.pran", "E0104"),
+            ("tests/negative/err_budget.pran", "E0105"),
+            ("tests/negative/err_checkfree.pran", "E0108"),
+            ("tests/negative/err_escape.pran", "E0103"),
+            ("tests/negative/err_gpu_illegal.pran", "E0109"),
+            ("tests/negative/err_jvm_nonleaf.pran", "E0110"),
+            ("tests/negative/err_match_arity.pran", "E0112"),
+            ("tests/negative/err_match_nonexhaustive.pran", "E0112"),
+            ("tests/negative/err_pub_read.pran", "E0112"),
+            ("tests/negative/err_thread_uaf.pran", "E0111"),
+            ("tests/negative/err_try_exit.pran", "E0112"),
         ];
-        for &(path, expected_code) in cases {
-            if path == "tests/err_jvm_nonleaf.pran" && !Path::new("examples/FastMath.jar").exists() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for &(rel_path, expected_code) in cases {
+            if rel_path == "tests/negative/err_jvm_nonleaf.pran"
+                && !root.join("examples/targets/FastMath.jar").exists()
+            {
                 continue;
             }
-            let src = fs::read_to_string(path).unwrap();
-            let dir = Path::new(path).parent().unwrap().to_string_lossy().to_string();
-            let err = check_source_to_diag(path, &src, false, true, &dir)
-                .expect_err(&format!("expected {} for {}", expected_code, path));
-            assert_eq!(err.code, expected_code, "wrong code for {}: {}", path, err.message);
-            assert!(!err.why.is_empty(), "empty why for {}", path);
-            assert!(!err.fix.is_empty(), "empty fix for {}", path);
+            let full_path = root.join(rel_path);
+            let src = fs::read_to_string(&full_path).unwrap();
+            let dir = full_path.parent().unwrap().to_string_lossy().to_string();
+            let err = check_source_to_diag(rel_path, &src, false, true, &dir)
+                .expect_err(&format!("expected {} for {}", expected_code, rel_path));
+            assert_eq!(err.code, expected_code, "wrong code for {}: {}", rel_path, err.message);
+            assert!(!err.why.is_empty(), "empty why for {}", rel_path);
+            assert!(!err.fix.is_empty(), "empty fix for {}", rel_path);
             let json = diag::diagnostics_to_json(&[err]);
             assert!(json.starts_with('[') && json.ends_with(']'));
             assert!(json.contains(&format!("\"code\":\"{}\"", expected_code)));

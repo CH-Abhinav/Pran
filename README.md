@@ -1,34 +1,34 @@
-# Pran (`v0.1.0`)
+# Pran (`v0.2.0-dev`)
 
-Pran is a small, experimental two-tier systems language that combines ergonomic GC-managed control-plane code (`fun`, 2-generation GC) with compile-time-verified zero-GC data-plane code (`pfun`, `Bucket[T]`/`Slab[T]` + LLVM `noalias`) inside one binary and zero-FFI address space. Its JIT tiering engine implements the *Universal AOT–JIT Hybrid Partition Law* and *Laws of Causal Specialization* (`src/adaptive.rs`) to avoid cold-tail compilation thrash automatically.
+Pran is a small, fast two-tier systems language that combines ergonomic GC-managed control-plane code (`fun`, 2-generation GC) with compile-time-verified zero-GC data-plane code (`pfun`, `Bucket[T]`/`Slab[T]` + LLVM `noalias`) inside one binary and zero-FFI address space. Its JIT tiering engine implements the *Universal AOT–JIT Hybrid Partition Law* and *Laws of Causal Specialization* (`compiler/src/runtime_laws/adaptive.rs`) to avoid cold-tail compilation thrash automatically.
 
-## Quick Start
+## Quick Start (Zero Cargo, Zero GCC for JIT)
 
-Install the prebuilt binary (Linux x86-64 / Windows x86-64):
+Install the prebuilt bundle (`bin/pran` + precompiled `lib/libpran_rt_*`):
 
 ```bash
-# Linux
-curl -fsSL https://raw.githubusercontent.com/CH-Abhinav/Pran/main/scripts/install.sh | bash
+# Linux / macOS
+curl -fsSL https://ch-abhinav.github.io/Pran/install.sh | bash
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/CH-Abhinav/Pran/main/scripts/install.ps1 | iex
+irm https://ch-abhinav.github.io/Pran/install.ps1 | iex
 ```
 
 Or build from source (`cargo build --release`) and try the CLI (`pran` and `pranc` are aliases):
 
 ```bash
-pran new my_app                                       # Scaffold pran.toml + src/main.pran
-pran check tests/err_alias.pran --json                # Structured diagnostics for editors/AI agents
-pran test                                             # Run built-in negative soundness tests (E0101–E0112)
-pran run examples/adaptive_laws_jit.pran --bundle=jit # Live Cranelift JIT adaptive-law benchmark
-pran build examples/pjson.pran --bundle=nogc --release -o /tmp/pjson
-pran fmt examples/pjson.pran --check                  # Canonical idempotent formatter
-pran serve web --port=8000                            # Built-in server for the 984 B WASM particle demo
+pran new my_app                                                    # Scaffold pran.toml + src/main.pran
+pran check tests/negative/err_alias.pran --json                    # Structured diagnostics for editors/AI agents
+pran test                                                          # Run built-in negative soundness tests (E0101–E0112)
+pran run examples/adaptive_jit/adaptive_laws_jit.pran --bundle=jit # Live Cranelift JIT adaptive-law benchmark
+pran build examples/systems/pjson.pran --bundle=nogc --release -o /tmp/pjson
+pran fmt examples/systems/pjson.pran --check                       # Canonical idempotent formatter
+pran serve web --port=8000                                         # Built-in server for the 984 B WASM particle demo
 ```
 
-> `pran` embeds `runtime/pran_rt.c` inside the binary and caches compiled runtime objects under `~/.cache/pran/rt/` (`%LOCALAPPDATA%\pran\cache\rt\` on Windows), so `pran build` / `pran run` work from any directory.
+> Release archives ship precompiled static (`.a`/`.lib`) and shared (`.so`/`.dll`/`.dylib`) runtime libraries alongside `pran` in `lib/`, so `pran run --bundle=jit`, `pran check`, `pran fmt`, `pran lsp`, and `pran serve` run with zero Cargo and zero GCC installed. See [benchmarks/RESULTS_XEON_10LANG.md](benchmarks/RESULTS_XEON_10LANG.md) for the full 10-language Xeon dossier and 20-case torture-suite report.
 
 ## Verified Numbers (`WSL2`, `repro_benchmarks.sh`)
 

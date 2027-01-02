@@ -1,0 +1,10 @@
+fun main() {
+    let x: i64 = 10
+    var acc: i64 = 0
+    if x == 10 {
+        let x: i64 = 99
+        acc += x
+    }
+    acc += x
+    println("ans={acc}")
+}

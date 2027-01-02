@@ -1,0 +1,19 @@
+pfun fib(n: i64) -> i64 {
+    if n <= 1 { return n }
+    fib(n - 1) + fib(n - 2)
+}
+pfun is_even(n: i64) -> i64 {
+    if n == 0 { return 1 }
+    is_odd(n - 1)
+}
+pfun is_odd(n: i64) -> i64 {
+    if n == 0 { return 0 }
+    is_even(n - 1)
+}
+fun main() {
+    let f = fib(20)
+    let e = is_even(200)
+    let o = is_odd(201)
+    let ans = f * 100 + e * 10 + o
+    println("ans={ans}")
+}

@@ -31,8 +31,8 @@ jobs:
       - name: Build pran and compile web/particles.wasm
         run: |
           cargo build --release --bin pran
-          ./target/release/pran build examples/wasm_particles.pran --target=wasm -o web/particles.wasm
-          ls -la web/particles.wasm
+          ./target/release/pran build examples/targets/wasm_particles.pran --target=wasm -o web/particles.wasm
+          ls -lh web/particles.wasm web/install.sh web/install.ps1
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web

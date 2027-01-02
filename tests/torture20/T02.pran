@@ -1,0 +1,13 @@
+fun main() {
+    var sum: i64 = 0
+    for i in 0..8 {
+        var j: i64 = 0
+        while j < 10 {
+            if j == 6 { break }
+            j += 1
+            if j == 3 { continue }
+            sum += i * 10 + j
+        }
+    }
+    println("ans={sum}")
+}

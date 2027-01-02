@@ -10,10 +10,10 @@ Both `pran` and `pranc` invoke the unified compiler binary:
 pran new my_app                                # Scaffold pran.toml + src/main.pran
 pran check file.pran                           # Colored Rust-grade caret diagnostics
 pran check file.pran --json                    # Structured JSON diagnostics for agents/LSPs
-pran test                                      # Run built-in negative soundness tests (tests/err_*.pran)
-pran run examples/point_demo.pran              # Native LLVM AOT run
-pran run examples/adaptive_laws_jit.pran --bundle=jit
-pran build examples/nogc_cli.pran --bundle=nogc --release -o /tmp/nogc_cli
+pran test                                      # Run built-in negative soundness tests (tests/negative/err_*.pran)
+pran run examples/basics/point_demo.pran       # Native LLVM AOT run
+pran run examples/adaptive_jit/adaptive_laws_jit.pran --bundle=jit
+pran build examples/basics/nogc_cli.pran --bundle=nogc --release -o /tmp/nogc_cli
 ```
 
 ## 2. Core Syntax Cheatsheet

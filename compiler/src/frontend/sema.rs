@@ -280,6 +280,8 @@ fn is_io_call(name: &str) -> bool {
         || name.starts_with("std.fs.")
         || name.starts_with("std.io.")
         || name.starts_with("std.http.")
+        || name.starts_with("std.net.")
+        || name.starts_with("pran_net_")
         || name.starts_with("pran_fs_")
         || name.starts_with("pran_http_")
 }

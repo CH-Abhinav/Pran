@@ -1,0 +1,18 @@
+fun main() {
+    let buf = alloc_bytes(64)
+    var i: i64 = 0
+    while i < 16 {
+        mem_store_u8(buf, i, 65 + i)
+        i += 1
+    }
+    var sum: i64 = 0
+    i = 0
+    while i < 16 {
+        sum += mem_load_u8(buf, i)
+        i += 1
+    }
+    mem_store_i64(buf, 4, 999999)
+    sum += mem_load_i64(buf, 4)
+    free_bytes(buf)
+    println("ans={sum}")
+}

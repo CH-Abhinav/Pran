@@ -1,0 +1,20 @@
+pfun find_pair(target: i64) -> i64 {
+    var i: i64 = 0
+    while i < 50 {
+        var j: i64 = 0
+        while j < 50 {
+            if i * 100 + j == target {
+                return i * 1000 + j
+            }
+            j += 1
+        }
+        i += 1
+    }
+    -1
+}
+fun main() {
+    let a = find_pair(2317)
+    let b = find_pair(9999)
+    let ans = a + b
+    println("ans={ans}")
+}

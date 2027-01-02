@@ -1,0 +1,8 @@
+pfun worker(p: ptr) -> i64 { mem_load_i64(p, 0) }
+fun main() {
+    let buf = alloc_bytes(64)
+    let t = pran_thread_spawn_owned(fn_ptr(worker), buf)
+    let illegal = mem_load_i64(buf, 0)
+    let _r = pran_thread_join(t)
+    println("{illegal}")
+}

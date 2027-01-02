@@ -1,0 +1,12 @@
+pfun(io) main() {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < 500000 {
+        let p = alloc_bytes(256)
+        mem_store_i64(p, 0, i)
+        acc += mem_load_i64(p, 0)
+        free_bytes(p)
+        i += 1
+    }
+    println("acc={acc}")
+}

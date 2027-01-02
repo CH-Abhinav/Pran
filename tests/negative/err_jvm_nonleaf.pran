@@ -1,5 +1,5 @@
 // Negative test: JVM method containing 0xBB new allocation
-extern "JVM" "../examples/FastMath.jar" {
+extern "JVM" "../../examples/targets/FastMath.jar" {
     pfun FastMath.allocBad(n: i32) -> i32
 }
 

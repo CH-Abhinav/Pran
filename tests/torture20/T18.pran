@@ -1,0 +1,15 @@
+pfun(io) main() {
+    let pool = pran_pool_new(1024, 64)
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < 200000 {
+        let h = pran_pool_alloc(pool)
+        let _s = pran_pool_set_i64(pool, h, 0, i)
+        acc += pran_pool_get_i64(pool, h, 0)
+        let _f = pran_pool_free(pool, h)
+        i += 1
+    }
+    let live = pran_pool_live(pool)
+    pran_pool_destroy(pool)
+    println("acc={acc} live={live}")
+}

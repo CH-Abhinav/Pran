@@ -1,0 +1,2 @@
+pfun bad() -> i64 { std.net.listen(19999) }
+fun main() { let _x = bad() }

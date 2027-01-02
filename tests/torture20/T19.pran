@@ -1,0 +1,16 @@
+fun main() {
+    let h = pran_adaptive_new(1, 2, 0, 0)
+    let _r0 = pran_adaptive_register_rule(h, 0, r"pfun r0(x: i64) -> i64 { x * 3 + 1 }", 5)
+    let _r1 = pran_adaptive_register_rule(h, 1, r"pfun r1(x: i64) -> i64 { x * 5 + 2 }", 5)
+    let _r2 = pran_adaptive_register_rule(h, 2, r"pfun r2(x: i64) -> i64 { x * 7 + 3 }", 5)
+    let _r3 = pran_adaptive_register_rule(h, 3, r"pfun r3(x: i64) -> i64 { x * 11 + 4 }", 5)
+    var sum: i64 = 0
+    var i: i64 = 0
+    while i < 2000 {
+        sum += pran_adaptive_exec(h, i & 3, i, i, 0)
+        i += 1
+    }
+    let ev = pran_adaptive_stats(h, 1)
+    pran_adaptive_destroy(h)
+    println("sum={sum} ev={ev}")
+}

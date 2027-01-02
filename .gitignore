@@ -1,6 +1,11 @@
 /target/
+/dist/
 *.o
 *.so
+*.dll
+*.dylib
+*.a
+*.lib
 *.bc
 *.ll
 *.ptx

@@ -18,20 +18,45 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends llvm lld gcc default-jdk-headless binutils
-      - name: Test and build release binaries
+      - name: Build runtime libs, test, and build release binaries
         run: |
-          javac examples/FastMath.java
-          jar cf examples/FastMath.jar -C examples FastMath.class
+          bash runtime/build_rt.sh dist/stage/lib
+          javac examples/targets/FastMath.java
+          jar cf examples/targets/FastMath.jar -C examples/targets FastMath.class
           cargo test --release
           cargo build --release --bins
       - name: Package linux tarball
         run: |
-          mkdir -p dist
-          tar -czf dist/pran-linux-x86_64.tar.gz -C target/release pran pranc
+          mkdir -p dist/stage/bin
+          cp target/release/pran target/release/pranc dist/stage/bin/
+          cp LICENSE SKILL.md dist/stage/
+          tar -czf "dist/pran-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" -C dist/stage .
       - uses: actions/upload-artifact@v4
         with:
           name: pran-linux-x86_64
-          path: dist/pran-linux-x86_64.tar.gz
+          path: dist/pran-*-x86_64-linux.tar.gz
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build runtime libs, test, and build release binaries
+        run: |
+          bash runtime/build_rt.sh dist/stage/lib
+          cargo test --release
+          cargo build --release --bins
+      - name: Package macOS arm64 tarball
+        run: |
+          mkdir -p dist/stage/bin
+          cp target/release/pran target/release/pranc dist/stage/bin/
+          cp LICENSE SKILL.md dist/stage/
+          tar -czf "dist/pran-${GITHUB_REF_NAME}-arm64-macos.tar.gz" -C dist/stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pran-macos-arm64
+          path: dist/pran-*-arm64-macos.tar.gz
 
   build-windows:
     runs-on: windows-latest
@@ -39,6 +64,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Prebuild Windows runtime libs (.a, .lib, .dll)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File runtime\build_rt.ps1 -OutDir dist\stage\lib
       - name: Test and build release binaries
         shell: pwsh
         run: |
@@ -46,18 +75,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release --bins
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package windows zip
+      - name: Stage Windows archive and build Inno Setup installer
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path target\release\pran.exe, target\release\pranc.exe -DestinationPath dist\pran-windows-x86_64.zip
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.TrimStart('v')
+          New-Item -ItemType Directory -Force -Path dist\stage\bin | Out-Null
+          Copy-Item target\release\pran.exe, target\release\pranc.exe dist\stage\bin\
+          Copy-Item LICENSE, SKILL.md dist\stage\
+          Compress-Archive -Path dist\stage\* -DestinationPath "dist\pran-$tag-x86_64-windows.zip" -Force
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $env:PATH += ";C:\Program Files (x86)\Inno Setup 6"
+          }
+          iscc "/DMyAppVersion=$ver" "/DDistDir=$(Resolve-Path dist)" installers\windows\pran.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: pran-windows-x86_64
-          path: dist/pran-windows-x86_64.zip
+          path: |
+            dist/pran-*-x86_64-windows.zip
+            dist/pran-*-x86_64-windows-setup.exe
 
   publish:
-    needs: [build-linux, build-windows]
+    needs: [build-linux, build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -67,11 +109,10 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd artifacts
-          sha256sum pran-linux-x86_64.tar.gz pran-windows-x86_64.zip > SHA256SUMS.txt
+          sha256sum pran-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/pran-linux-x86_64.tar.gz
-            artifacts/pran-windows-x86_64.zip
+            artifacts/pran-*
             artifacts/SHA256SUMS.txt

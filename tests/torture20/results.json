@@ -1,0 +1,176 @@
+[
+  {
+    "id": "T01",
+    "name": "Deep & mutual recursion (fib+even/odd)",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=676511",
+    "jit": "ans=676511",
+    "expected": "ans=676511"
+  },
+  {
+    "id": "T02",
+    "name": "Nested while/for with break & continue",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=1544",
+    "jit": "ans=1544",
+    "expected": "ans=1544"
+  },
+  {
+    "id": "T03",
+    "name": "Signed i64 arithmetic, negation & shifts",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=12503",
+    "jit": "ans=12503",
+    "expected": "ans=12503"
+  },
+  {
+    "id": "T04",
+    "name": "Short-circuit && and || side effects",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=1101",
+    "jit": "ans=1101",
+    "expected": "ans=1101"
+  },
+  {
+    "id": "T05",
+    "name": "Block-scoped variable shadowing",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=109",
+    "jit": "ans=109",
+    "expected": "ans=109"
+  },
+  {
+    "id": "T06",
+    "name": "Early return inside nested loops",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=23016",
+    "jit": "ans=23016",
+    "expected": "ans=23016"
+  },
+  {
+    "id": "T07",
+    "name": "Fixed-size array literal indexing",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=162",
+    "jit": "ans=162",
+    "expected": "ans=162"
+  },
+  {
+    "id": "T08",
+    "name": "Raw memory u8 & i64 load/store parity",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=1001159",
+    "jit": "ans=1001159",
+    "expected": "ans=1001159"
+  },
+  {
+    "id": "T09",
+    "name": "Generational Pool UAF & double-free trap",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "v1=4242 f1=0 uaf=-1 df=-1 stale=-1 v2=777",
+    "jit": "v1=4242 f1=0 uaf=-1 df=-1 stale=-1 v2=777",
+    "expected": "v1=4242 f1=0 uaf=-1 df=-1 stale=-1 v2=777"
+  },
+  {
+    "id": "T10",
+    "name": "Adaptive JIT Promise Gate rejects fun()",
+    "cat": "parity",
+    "status": "JIT_ONLY",
+    "aot": "BUILD_ERR(1): pranc error: codegen error: unknown function 'pran_adaptive_new'",
+    "jit": "ok=1 bad=0 v=31",
+    "expected": "ok=1 bad=0 v=31"
+  },
+  {
+    "id": "T11",
+    "name": "Reject pfun calling GC fun",
+    "cat": "soundness",
+    "status": "PASS",
+    "rc": 1,
+    "msg": "pranc error: [E0101] pfun soundness violation in 'bad' at 2:30: cannot call GC fun 'gc_helper' from pfun"
+  },
+  {
+    "id": "T12",
+    "name": "Reject pfun calling std.gc.collect",
+    "cat": "soundness",
+    "status": "PASS",
+    "rc": 1,
+    "msg": "pranc error: [E0101] pfun soundness violation in 'bad' at 1:28: GC call 'std.gc.collect' is forbidden inside pfun"
+  },
+  {
+    "id": "T13",
+    "name": "Reject pure pfun calling std.net.listen",
+    "cat": "soundness",
+    "status": "PASS",
+    "rc": 1,
+    "msg": "pranc error: [E0106] pfun soundness violation in 'bad' at 1:35: I/O call 'std.net.listen' requires pfun(io)"
+  },
+  {
+    "id": "T14",
+    "name": "Reject fun main() under --bundle=nogc",
+    "cat": "soundness",
+    "status": "PASS",
+    "rc": 1,
+    "msg": "pranc error: [E0107] soundness error: under --bundle=nogc, main() must be declared as 'pfun' or 'pfun(io)'"
+  },
+  {
+    "id": "T15",
+    "name": "Reject mutable aliasing in pfun call",
+    "cat": "soundness",
+    "status": "PASS",
+    "rc": 1,
+    "msg": "pranc error: [E0104] Rule 4 aliasing error in 'main' at 7:10: variable 's' passed multiple times to pfun 'clash' with overlapping mut access"
+  },
+  {
+    "id": "T16",
+    "name": "Reject use-after-move across thread",
+    "cat": "soundness",
+    "status": "PASS",
+    "rc": 1,
+    "msg": "pranc error: [E0111] cross-thread ownership violation in 'main' at 5:32: 'buf' was moved to a spawned thread via pran_thread_spawn_owned and"
+  },
+  {
+    "id": "T17",
+    "name": "500k alloc_bytes/free_bytes zero-leak",
+    "cat": "leak",
+    "status": "PASS",
+    "rss_mib": 5.25,
+    "cap_mib": 12.0,
+    "out": "acc=124999750000"
+  },
+  {
+    "id": "T18",
+    "name": "200k Pool alloc/free zero-leak",
+    "cat": "leak",
+    "status": "PASS",
+    "rss_mib": 5.25,
+    "cap_mib": 12.0,
+    "out": "acc=19999900000 live=0"
+  },
+  {
+    "id": "T19",
+    "name": "2,000 PureEager JIT evictions zero-leak",
+    "cat": "leak",
+    "status": "PASS",
+    "rss_mib": 5.25,
+    "cap_mib": 18.0,
+    "out": "sum=13005000 ev=1998"
+  },
+  {
+    "id": "T20",
+    "name": "Chained if/else-if expr + precedence",
+    "cat": "parity",
+    "status": "PASS",
+    "aot": "ans=189",
+    "jit": "ans=189",
+    "expected": "ans=189"
+  }
+]

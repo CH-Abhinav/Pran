@@ -1,0 +1,9 @@
+pfun mix(a: i64, b: i64) -> i64 {
+    let c = (0 - a) * 3 + (b >> 2)
+    let d = ((c ^ 12345) & 65535) | (a << 3)
+    d - (b % 7)
+}
+fun main() {
+    let r = mix(17, 1024) + mix(-5, 99)
+    println("ans={r}")
+}

@@ -1,0 +1,17 @@
+pfun bump(cnt: ptr, ret_val: i64) -> i64 {
+    let c = mem_load_i64(cnt, 0)
+    mem_store_i64(cnt, 0, c + 1)
+    ret_val
+}
+fun main() {
+    let cnt = alloc_bytes(8)
+    mem_store_i64(cnt, 0, 0)
+    var hits: i64 = 0
+    if 0 == 1 && bump(cnt, 1) == 1 { hits += 1 }
+    if 1 == 1 || bump(cnt, 1) == 1 { hits += 10 }
+    if 1 == 1 && bump(cnt, 1) == 1 { hits += 100 }
+    let calls = mem_load_i64(cnt, 0)
+    free_bytes(cnt)
+    let ans = hits * 10 + calls
+    println("ans={ans}")
+}

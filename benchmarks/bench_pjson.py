@@ -58,7 +58,7 @@ def main():
     # Build pjson if missing
     if not os.path.exists(BIN_PATH):
         subprocess.run(
-            ["./target/release/pran", "build", "examples/pjson.pran", "--bundle=nogc", "--release", "-o", BIN_PATH],
+            ["./target/release/pran", "build", "examples/systems/pjson.pran", "--bundle=nogc", "--release", "-o", BIN_PATH],
             check=True,
         )
     bin_size = os.path.getsize(BIN_PATH)

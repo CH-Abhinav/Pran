@@ -24,6 +24,7 @@ static LAST_JIT_BYTES: AtomicI64 = AtomicI64::new(0);
 
 thread_local! {
     static JIT_STR_VARS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static JIT_LOOP_STACK: RefCell<Vec<(cranelift_codegen::ir::Block, cranelift_codegen::ir::Block)>> = RefCell::new(Vec::new());
 }
 
 fn is_str_expr(e: &Expr) -> bool {
@@ -574,11 +575,31 @@ pub(crate) fn fn_contains_forbidden_rule_call(blk: &Block) -> bool {
 }
 
 fn ensure_runtime_so(runtime_c: &Path, no_gc: bool) -> Result<PathBuf, String> {
-    let so_path = PathBuf::from(if no_gc {
-        "/tmp/libpran_rt_nogc.so"
+    // Prefer precompiled shared runtime shipped beside the `pran` executable (zero gcc needed!)
+    if let Some(prebuilt) = crate::find_prebuilt_runtime_shared(no_gc) {
+        return Ok(prebuilt);
+    }
+
+    #[cfg(target_os = "windows")]
+    let lib_name = if no_gc {
+        "pran_rt_nogc.dll"
     } else {
-        "/tmp/libpran_rt_gc.so"
-    });
+        "pran_rt_gc.dll"
+    };
+    #[cfg(target_os = "macos")]
+    let lib_name = if no_gc {
+        "libpran_rt_nogc.dylib"
+    } else {
+        "libpran_rt_gc.dylib"
+    };
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let lib_name = if no_gc {
+        "libpran_rt_nogc.so"
+    } else {
+        "libpran_rt_gc.so"
+    };
+
+    let so_path = std::env::temp_dir().join(lib_name);
     let need_build = match (fs::metadata(&so_path), fs::metadata(runtime_c)) {
         (Ok(sm), Ok(cm)) => match (sm.modified(), cm.modified()) {
             (Ok(st), Ok(ct)) => ct > st,
@@ -588,20 +609,25 @@ fn ensure_runtime_so(runtime_c: &Path, no_gc: bool) -> Result<PathBuf, String> {
     };
     if need_build {
         let mut cmd = Command::new("gcc");
-        cmd.args(["-std=c11", "-O3", "-shared", "-fPIC"]);
+        cmd.args(["-std=c11", "-O3", "-shared"]);
+        #[cfg(not(target_os = "windows"))]
+        cmd.arg("-fPIC");
+        #[cfg(target_os = "windows")]
+        cmd.args(["-DPRAN_BUILD_SHARED", "-static-libgcc"]);
         if no_gc {
             cmd.args(["-DPRAN_NO_GC", "-DPRAN_JIT_RT"]);
         }
-        cmd.arg(runtime_c)
-            .arg("-o")
-            .arg(&so_path)
-            .args(["-lm", "-lpthread"]);
+        cmd.arg(runtime_c).arg("-o").arg(&so_path);
+        #[cfg(target_os = "windows")]
+        cmd.args(["-Wl,-Bstatic", "-lpthread", "-Wl,-Bdynamic", "-lm", "-lws2_32"]);
+        #[cfg(not(target_os = "windows"))]
+        cmd.args(["-lm", "-lpthread"]);
         let out = cmd
             .output()
             .map_err(|e| format!("failed to run gcc for JIT runtime: {}", e))?;
         if !out.status.success() {
             return Err(format!(
-                "failed to compile JIT runtime .so:\n{}",
+                "failed to compile JIT runtime shared library:\n{}",
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
@@ -697,6 +723,16 @@ pub fn run_jit(
         "pran_chan_recv",
         "pran_chan_try_recv",
         "pran_chan_destroy",
+        "pran_net_listen",
+        "pran_net_accept",
+        "pran_net_listen_blocking",
+        "pran_net_accept_blocking",
+        "pran_net_epoll_create",
+        "pran_net_epoll_add",
+        "pran_net_epoll_wait",
+        "pran_net_read",
+        "pran_net_write",
+        "pran_net_close",
     ];
     for sym in rt_syms {
         if let Ok(s) = unsafe { lib.get::<*const u8>(sym.as_bytes()) } {
@@ -846,6 +882,7 @@ fn compile_block_i64(
     user_funcs: &mut HashMap<String, (FuncId, bool)>,
     terminated: &mut bool,
 ) -> Result<Option<Value>, String> {
+    let saved_vars = vars.clone();
     for s in &blk.stmts {
         if *terminated {
             break;
@@ -878,20 +915,36 @@ fn compile_block_i64(
                 fb.ins().return_(&[v]);
                 *terminated = true;
             }
+            Stmt::Break { .. } => {
+                if let Some((_, exit_blk)) = JIT_LOOP_STACK.with(|st| st.borrow().last().copied()) {
+                    fb.ins().jump(exit_blk, &[]);
+                    *terminated = true;
+                }
+            }
+            Stmt::Continue { .. } => {
+                if let Some((cont_blk, _)) = JIT_LOOP_STACK.with(|st| st.borrow().last().copied()) {
+                    fb.ins().jump(cont_blk, &[]);
+                    *terminated = true;
+                }
+            }
             Stmt::Expr { expr, .. } | Stmt::Defer { expr, .. } => {
                 let _ = compile_expr_i64(fb, module, expr, vars, next_var, user_funcs, terminated)?;
             }
-            _ => {}
         }
     }
-    if !*terminated {
+    let res = if !*terminated {
         if let Some(t) = &blk.tail {
-            return Ok(Some(compile_expr_i64(
+            Some(compile_expr_i64(
                 fb, module, t, vars, next_var, user_funcs, terminated,
-            )?));
+            )?)
+        } else {
+            None
         }
-    }
-    Ok(None)
+    } else {
+        None
+    };
+    *vars = saved_vars;
+    Ok(res)
 }
 
 fn call_rt_i64(
@@ -988,9 +1041,56 @@ fn compile_expr_i64(
             compile_expr_i64(fb, module, expr, vars, next_var, user_funcs, terminated)
         }
         Expr::Binary { op, lhs, rhs, .. } => {
-            let a = compile_expr_i64(fb, module, lhs, vars, next_var, user_funcs, terminated)?;
-            let b = compile_expr_i64(fb, module, rhs, vars, next_var, user_funcs, terminated)?;
-            Ok(compile_binop_i64(fb, *op, a, b))
+            if matches!(op, BinOp::And | BinOp::Or) {
+                let a = compile_expr_i64(fb, module, lhs, vars, next_var, user_funcs, terminated)?;
+                let z = fb.ins().iconst(types::I64, 0);
+                let a_nz = fb.ins().icmp(IntCC::NotEqual, a, z);
+                let rhs_b = fb.create_block();
+                let merge_b = fb.create_block();
+                fb.append_block_param(merge_b, types::I64);
+                if *op == BinOp::And {
+                    let zero = fb.ins().iconst(types::I64, 0);
+                    fb.ins().brif(a_nz, rhs_b, &[], merge_b, &[zero]);
+                } else {
+                    let one = fb.ins().iconst(types::I64, 1);
+                    fb.ins().brif(a_nz, merge_b, &[one], rhs_b, &[]);
+                }
+                fb.switch_to_block(rhs_b);
+                fb.seal_block(rhs_b);
+                let b = compile_expr_i64(fb, module, rhs, vars, next_var, user_funcs, terminated)?;
+                let z2 = fb.ins().iconst(types::I64, 0);
+                let b_nz = fb.ins().icmp(IntCC::NotEqual, b, z2);
+                let b_i64 = fb.ins().uextend(types::I64, b_nz);
+                fb.ins().jump(merge_b, &[b_i64]);
+                fb.switch_to_block(merge_b);
+                fb.seal_block(merge_b);
+                Ok(fb.block_params(merge_b)[0])
+            } else {
+                let a = compile_expr_i64(fb, module, lhs, vars, next_var, user_funcs, terminated)?;
+                let b = compile_expr_i64(fb, module, rhs, vars, next_var, user_funcs, terminated)?;
+                Ok(compile_binop_i64(fb, *op, a, b))
+            }
+        }
+        Expr::ArrayLit { elems, .. } => {
+            let n = elems.len().max(1);
+            let slot = fb.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                (n * 8) as u32,
+                3,
+            ));
+            let base = fb.ins().stack_addr(types::I64, slot, 0);
+            for (idx, e) in elems.iter().enumerate() {
+                let v = compile_expr_i64(fb, module, e, vars, next_var, user_funcs, terminated)?;
+                fb.ins().store(MemFlags::new(), v, base, (idx * 8) as i32);
+            }
+            Ok(base)
+        }
+        Expr::Index { target, index, .. } => {
+            let base = compile_expr_i64(fb, module, target, vars, next_var, user_funcs, terminated)?;
+            let idx = compile_expr_i64(fb, module, index, vars, next_var, user_funcs, terminated)?;
+            let off = fb.ins().ishl_imm(idx, 3);
+            let addr = fb.ins().iadd(base, off);
+            Ok(fb.ins().load(types::I64, MemFlags::new(), addr, 0))
         }
         Expr::Assign {
             op, target, value, ..
@@ -1090,8 +1190,10 @@ fn compile_expr_i64(
             fb.ins().brif(c1, bblk, &[], exit, &[]);
 
             fb.switch_to_block(bblk);
+            JIT_LOOP_STACK.with(|st| st.borrow_mut().push((hdr, exit)));
             let mut bt = false;
             let _ = compile_block_i64(fb, module, body, vars, next_var, user_funcs, &mut bt)?;
+            JIT_LOOP_STACK.with(|st| { st.borrow_mut().pop(); });
             if !bt {
                 fb.ins().jump(hdr, &[]);
             }
@@ -1135,8 +1237,10 @@ fn compile_expr_i64(
             fb.ins().brif(cmp, bblk, &[], exit, &[]);
 
             fb.switch_to_block(bblk);
+            JIT_LOOP_STACK.with(|st| st.borrow_mut().push((step, exit)));
             let mut bt = false;
             let _ = compile_block_i64(fb, module, body, vars, next_var, user_funcs, &mut bt)?;
+            JIT_LOOP_STACK.with(|st| { st.borrow_mut().pop(); });
             if !bt {
                 fb.ins().jump(step, &[]);
             }
@@ -1288,6 +1392,12 @@ fn compile_expr_i64(
                     let b = fb.ins().load(types::I8, MemFlags::new(), addr, 0);
                     return Ok(fb.ins().uextend(types::I64, b));
                 }
+                "mem_store_u8" => {
+                    let addr = fb.ins().iadd(vals[0], vals[1]);
+                    let b = fb.ins().ireduce(types::I8, vals[2]);
+                    fb.ins().store(MemFlags::new(), b, addr, 0);
+                    return Ok(fb.ins().iconst(types::I64, 0));
+                }
                 "sys.clock.now_ns" | "pran_clock_ns" => {
                     return call_rt_i64(fb, module, "pran_clock_ns", &[], true);
                 }
@@ -1371,6 +1481,36 @@ fn compile_expr_i64(
                 }
                 "pran_pool_destroy" | "pran_chan_destroy" | "pran_sort_i64" => {
                     return call_rt_i64(fb, module, &name, &vals, false);
+                }
+                "std.net.listen" | "pran_net_listen" => {
+                    return call_rt_i64(fb, module, "pran_net_listen", &vals, true);
+                }
+                "std.net.accept" | "pran_net_accept" => {
+                    return call_rt_i64(fb, module, "pran_net_accept", &vals, true);
+                }
+                "std.net.listen_blocking" | "pran_net_listen_blocking" => {
+                    return call_rt_i64(fb, module, "pran_net_listen_blocking", &vals, true);
+                }
+                "std.net.accept_blocking" | "pran_net_accept_blocking" => {
+                    return call_rt_i64(fb, module, "pran_net_accept_blocking", &vals, true);
+                }
+                "std.net.epoll_create" | "pran_net_epoll_create" => {
+                    return call_rt_i64(fb, module, "pran_net_epoll_create", &[], true);
+                }
+                "std.net.epoll_add" | "pran_net_epoll_add" => {
+                    return call_rt_i64(fb, module, "pran_net_epoll_add", &vals, true);
+                }
+                "std.net.epoll_wait" | "pran_net_epoll_wait" => {
+                    return call_rt_i64(fb, module, "pran_net_epoll_wait", &vals, true);
+                }
+                "std.net.read" | "pran_net_read" => {
+                    return call_rt_i64(fb, module, "pran_net_read", &vals, true);
+                }
+                "std.net.write" | "pran_net_write" => {
+                    return call_rt_i64(fb, module, "pran_net_write", &vals, true);
+                }
+                "std.net.close" | "pran_net_close" => {
+                    return call_rt_i64(fb, module, "pran_net_close", &vals, false);
                 }
                 _ => {}
             }
@@ -1468,13 +1608,70 @@ impl AdaptivePolicyKind {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FastEval {
+    Affine { mul: i64, add: i64 },
+    General,
+}
+
+fn try_extract_affine(f: &FnDecl) -> FastEval {
+    let Some(p0) = f.params.first() else { return FastEval::General };
+    let pname = p0.name.as_str();
+    let expr: &Expr = match (&f.body.stmts[..], &f.body.tail) {
+        ([], Some(e)) => e.as_ref(),
+        ([Stmt::Return { expr: Some(e), .. }], None) => e,
+        _ => return FastEval::General,
+    };
+    if let Expr::Binary { op, lhs, rhs, .. } = expr {
+        let sign = match op {
+            BinOp::Add => 1i64,
+            BinOp::Sub => -1i64,
+            _ => return FastEval::General,
+        };
+        if let Expr::Int(add_val, _, _) = rhs.as_ref() {
+            if let Expr::Binary { op: BinOp::Mul, lhs: ml, rhs: mr, .. } = lhs.as_ref() {
+                if let (Expr::Ident(id, _), Expr::Int(mul_val, _, _)) = (ml.as_ref(), mr.as_ref()) {
+                    if id == pname {
+                        return FastEval::Affine { mul: *mul_val, add: sign * *add_val };
+                    }
+                }
+            }
+        }
+    }
+    FastEval::General
+}
+
 struct RegisteredRule {
     fn_decl: FnDecl,
+    fast_eval: FastEval,
     work_units: u64,
     calls: u64,
     jit_ptr: Option<extern "C" fn(i64) -> i64>,
+    jit_module: Option<JITModule>,
     last_aot_ns: f64,
     last_jit_ns: f64,
+}
+
+impl Drop for RegisteredRule {
+    fn drop(&mut self) {
+        if let Some(m) = self.jit_module.take() {
+            unsafe { m.free_memory(); }
+        }
+    }
+}
+
+static CACHED_ADAPTIVE_ISA: OnceLock<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>> = OnceLock::new();
+fn cached_adaptive_isa() -> Option<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>> {
+    if let Some(isa) = CACHED_ADAPTIVE_ISA.get() {
+        return Some(isa.clone());
+    }
+    let mut flag_builder = settings::builder();
+    let _ = flag_builder.set("opt_level", "speed");
+    let _ = flag_builder.set("use_colocated_libcalls", "false");
+    let _ = flag_builder.set("is_pic", "false");
+    let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(flag_builder)).ok()?;
+    let _ = CACHED_ADAPTIVE_ISA.set(isa.clone());
+    Some(isa)
 }
 
 enum PolicyState {
@@ -1501,10 +1698,35 @@ enum PolicyState {
     },
 }
 
+#[derive(Clone, Copy)]
+struct HotSlot {
+    jit_ptr: Option<extern "C" fn(i64) -> i64>,
+    fast_mul: i64,
+    fast_add: i64,
+    calls: u64,
+    is_affine: bool,
+    present: bool,
+}
+
+impl HotSlot {
+    const EMPTY: Self = Self {
+        jit_ptr: None,
+        fast_mul: 0,
+        fast_add: 0,
+        calls: 0,
+        is_affine: false,
+        present: false,
+    };
+}
+
 pub struct AdaptiveRuntime {
     policy_kind: AdaptivePolicyKind,
     policy: PolicyState,
+    hot_table: [HotSlot; 64],
+    frozen: bool,
+    can_sample_miss: bool,
     rules: HashMap<i64, RegisteredRule>,
+    fast_rules: Vec<Option<RegisteredRule>>,
     pub compiles: u64,
     pub evictions: u64,
     pub jit_hits: u64,
@@ -1578,10 +1800,20 @@ impl AdaptiveRuntime {
             }
         };
 
+        let can_sample_miss = matches!(
+            kind,
+            AdaptivePolicyKind::Algorithm1
+                | AdaptivePolicyKind::LightConeOde
+                | AdaptivePolicyKind::LindyCurve
+        );
         Self {
             policy_kind: kind,
             policy,
+            hot_table: [HotSlot::EMPTY; 64],
+            frozen: false,
+            can_sample_miss,
             rules: HashMap::new(),
+            fast_rules: (0..64).map(|_| None).collect(),
             compiles: 0,
             evictions: 0,
             jit_hits: 0,
@@ -1616,28 +1848,40 @@ impl AdaptiveRuntime {
         if f.kind != FnKind::Pfun || fn_contains_forbidden_rule_call(&f.body) {
             return false;
         }
-        self.rules.insert(
-            rule_id,
-            RegisteredRule {
-                fn_decl: f,
-                work_units: work_units.max(1) as u64,
-                calls: 0,
+        let fast_eval = try_extract_affine(&f);
+        let entry = RegisteredRule {
+            fn_decl: f,
+            fast_eval,
+            work_units: work_units.max(1) as u64,
+            calls: 0,
+            jit_ptr: None,
+            jit_module: None,
+            last_aot_ns: 0.0,
+            last_jit_ns: 0.0,
+        };
+        if rule_id >= 0 && (rule_id as usize) < self.fast_rules.len() {
+            let (is_affine, fast_mul, fast_add) = match fast_eval {
+                FastEval::Affine { mul, add } => (true, mul, add),
+                FastEval::General => (false, 0, 0),
+            };
+            self.hot_table[rule_id as usize] = HotSlot {
                 jit_ptr: None,
-                last_aot_ns: 0.0,
-                last_jit_ns: 0.0,
-            },
-        );
+                fast_mul,
+                fast_add,
+                calls: 0,
+                is_affine,
+                present: true,
+            };
+            self.fast_rules[rule_id as usize] = Some(entry);
+        } else {
+            self.rules.insert(rule_id, entry);
+        }
         true
     }
 
-    fn compile_fn_decl(f: &FnDecl) -> Option<(extern "C" fn(i64) -> i64, u64, usize)> {
+    fn compile_fn_decl(f: &FnDecl) -> Option<(extern "C" fn(i64) -> i64, JITModule, u64, usize)> {
         let t0 = Instant::now();
-        let mut flag_builder = settings::builder();
-        let _ = flag_builder.set("opt_level", "speed");
-        let _ = flag_builder.set("use_colocated_libcalls", "false");
-        let _ = flag_builder.set("is_pic", "false");
-        let isa_builder = cranelift_native::builder().ok()?;
-        let isa = isa_builder.finish(settings::Flags::new(flag_builder)).ok()?;
+        let isa = cached_adaptive_isa()?;
         let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
         let mut module = JITModule::new(builder);
         let mut ctx = module.make_context();
@@ -1702,39 +1946,78 @@ impl AdaptiveRuntime {
         module.clear_context(&mut ctx);
         let _ = module.finalize_definitions();
         let ptr = module.get_finalized_function(fid);
-        if let Ok(mut pool) = hot_pool().lock() {
-            pool.modules.push(module);
-        }
         let elapsed_us = t0.elapsed().as_micros() as u64;
         let func: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(ptr) };
-        Some((func, elapsed_us, code_bytes))
+        Some((func, module, elapsed_us, code_bytes))
     }
 
-    pub fn exec(&mut self, rule_id: i64, arg0: i64, now_us: i64, horizon_b_milli: i64) -> i64 {
-        let Some(rule_ref) = self.rules.get_mut(&rule_id) else {
-            return 0;
-        };
-        rule_ref.calls += 1;
-        let calls = rule_ref.calls;
-        let work_units = rule_ref.work_units;
-        let already_compiled = rule_ref.jit_ptr.is_some();
+    #[inline(always)]
+    fn get_rule_mut(&mut self, rule_id: i64) -> Option<&mut RegisteredRule> {
+        if rule_id >= 0 && (rule_id as usize) < self.fast_rules.len() {
+            self.fast_rules[rule_id as usize].as_mut()
+        } else {
+            self.rules.get_mut(&rule_id)
+        }
+    }
 
-        // Update ShadowTaxModel live GC stats if hooks attached
-        if let PolicyState::Algorithm1 {
-            ref mut shadow_tax, ..
-        } = self.policy
-        {
-            if let (Some(live_fn), Some(cyc_fn)) = (self.gc_live_hook, self.gc_cycles_hook) {
-                let live = live_fn().max(0) as f64;
-                let cyc = cyc_fn().max(0) as u64;
-                let jit_bytes = LAST_JIT_BYTES.load(Ordering::Relaxed).max(0) as f64;
-                shadow_tax.update_gc_stats(live, jit_bytes, cyc);
+    #[inline(always)]
+    pub fn exec(&mut self, rule_id: i64, arg0: i64, now_us: i64, horizon_b_milli: i64) -> i64 {
+        // Ultra-fast L1-resident hot_table path for rule_id in 0..64:
+        // Zero HashMap, zero Instant::now(), zero GC-hook FFI, and 1/64 controller sampling.
+        if (rule_id as u64) < 64 {
+            let slot = unsafe { self.hot_table.get_unchecked_mut(rule_id as usize) };
+            if !slot.present {
+                return 0;
+            }
+            let c = slot.calls + 1;
+            slot.calls = c;
+            if let Some(jit_fn) = slot.jit_ptr {
+                if (c & 63) != 1 {
+                    self.jit_hits += 1;
+                    return jit_fn(arg0);
+                }
+            } else if slot.is_affine {
+                if self.frozen || (self.can_sample_miss && c > 64 && (c & 63) != 0) {
+                    self.aot_hits += 1;
+                    return arg0.wrapping_mul(slot.fast_mul).wrapping_add(slot.fast_add);
+                }
             }
         }
 
-        // Fast path: rule already resident in JIT cache
-        if already_compiled {
-            let jit_fn = rule_ref.jit_ptr.unwrap();
+        let hot_calls = if (rule_id as u64) < 64 {
+            Some(self.hot_table[rule_id as usize].calls)
+        } else {
+            None
+        };
+        let (calls, work_units, jit_opt, fast_eval) = {
+            let Some(rule_ref) = self.get_rule_mut(rule_id) else {
+                return 0;
+            };
+            if let Some(hc) = hot_calls {
+                rule_ref.calls = hc;
+            } else {
+                rule_ref.calls += 1;
+            }
+            (rule_ref.calls, rule_ref.work_units, rule_ref.jit_ptr, rule_ref.fast_eval)
+        };
+
+        // Update ShadowTaxModel live GC stats on 1/64 sampling ticks if hooks attached
+        if (calls & 63) == 1 {
+            if let PolicyState::Algorithm1 {
+                ref mut shadow_tax, ..
+            } = self.policy
+            {
+                if let (Some(live_fn), Some(cyc_fn)) = (self.gc_live_hook, self.gc_cycles_hook) {
+                    let live = live_fn().max(0) as f64;
+                    let cyc = cyc_fn().max(0) as u64;
+                    let jit_bytes = LAST_JIT_BYTES.load(Ordering::Relaxed).max(0) as f64;
+                    shadow_tax.update_gc_stats(live, jit_bytes, cyc);
+                }
+            }
+        }
+
+        // Fast path: rule already resident in JIT cache (zero Instant::now() on 63/64 calls!)
+        if let Some(jit_fn) = jit_opt {
             match &mut self.policy {
                 PolicyState::PureAot => {}
                 PolicyState::PureEager { cache }
@@ -1748,16 +2031,22 @@ impl AdaptiveRuntime {
                 }
             }
             self.jit_hits += 1;
+            if (calls & 63) != 1 {
+                return jit_fn(arg0);
+            }
             let t0 = Instant::now();
             let res = jit_fn(arg0);
             let jit_ns = t0.elapsed().as_nanos() as f64;
-            if let Some(r) = self.rules.get_mut(&rule_id) {
+            let last_aot = if let Some(r) = self.get_rule_mut(rule_id) {
                 r.last_jit_ns = jit_ns;
-                if let PolicyState::Algorithm1 { ref mut ctl, .. } = self.policy {
-                    if r.last_aot_ns > jit_ns && jit_ns >= 0.0 {
-                        let q = (r.last_aot_ns - jit_ns).max(1.0) / 100.0;
-                        ctl.record_compile_timing(rule_id, r.last_jit_ns / 1000.0 + 1.0, Some(q));
-                    }
+                r.last_aot_ns
+            } else {
+                0.0
+            };
+            if let PolicyState::Algorithm1 { ref mut ctl, .. } = self.policy {
+                if last_aot > jit_ns && jit_ns >= 0.0 {
+                    let q = (last_aot - jit_ns).max(1.0) / 100.0;
+                    ctl.record_compile_timing(rule_id, jit_ns / 1000.0 + 1.0, Some(q));
                 }
             }
             return res;
@@ -1793,11 +2082,13 @@ impl AdaptiveRuntime {
                 let t_norm = (now_us as f64 / 1000.0).max(0.0);
                 if t_norm > ctl.t_stop {
                     is_past_freeze = true;
+                    self.frozen = true;
                     false
                 } else if !cache.can_admit(calls) {
                     false
                 } else {
-                    let est_rate = (calls as f64) / (*total_calls as f64).max(1.0);
+                    let exact_total = (self.jit_hits + self.aot_hits + 1) as f64;
+                    let est_rate = (calls as f64) / exact_total;
                     ctl.should_compile(t_norm, est_rate * (work_units as f64).max(1.0))
                 }
             }
@@ -1814,8 +2105,8 @@ impl AdaptiveRuntime {
         };
 
         if should_compile {
-            let fn_decl = self.rules.get(&rule_id).unwrap().fn_decl.clone();
-            if let Some((jit_fn, compile_us, code_bytes)) = Self::compile_fn_decl(&fn_decl) {
+            let fn_decl = self.get_rule_mut(rule_id).unwrap().fn_decl.clone();
+            if let Some((jit_fn, jit_mod, compile_us, code_bytes)) = Self::compile_fn_decl(&fn_decl) {
                 LAST_JIT_US.store(compile_us as i64, Ordering::Relaxed);
                 LAST_JIT_BYTES.store(code_bytes as i64, Ordering::Relaxed);
                 self.compiles += 1;
@@ -1839,24 +2130,46 @@ impl AdaptiveRuntime {
                 };
                 if let Some(victim_id) = evicted {
                     self.evictions += 1;
-                    if let Some(victim) = self.rules.get_mut(&victim_id) {
+                    if (victim_id as u64) < 64 {
+                        self.hot_table[victim_id as usize].jit_ptr = None;
+                    }
+                    if let Some(victim) = self.get_rule_mut(victim_id) {
                         victim.jit_ptr = None;
+                        if let Some(old_mod) = victim.jit_module.take() {
+                            unsafe { old_mod.free_memory(); }
+                        }
                     }
                 }
-                if let Some(r) = self.rules.get_mut(&rule_id) {
+                if (rule_id as u64) < 64 {
+                    self.hot_table[rule_id as usize].jit_ptr = Some(jit_fn);
+                }
+                if let Some(r) = self.get_rule_mut(rule_id) {
+                    if let Some(old_mod) = r.jit_module.take() {
+                        unsafe { old_mod.free_memory(); }
+                    }
                     r.jit_ptr = Some(jit_fn);
+                    r.jit_module = Some(jit_mod);
                 }
                 self.jit_hits += 1;
                 return jit_fn(arg0);
             }
         }
 
-        // Baseline / AOT AST evaluator
+        // Baseline / AOT evaluator (FastEval affine path + 1/64 timing sampling!)
         self.aot_hits += 1;
+        if (calls & 63) != 1 {
+            return match fast_eval {
+                FastEval::Affine { mul, add } => arg0.wrapping_mul(mul).wrapping_add(add),
+                FastEval::General => eval_fn_i64(&self.get_rule_mut(rule_id).unwrap().fn_decl, arg0),
+            };
+        }
         let t0 = Instant::now();
-        let res = eval_fn_i64(&self.rules.get(&rule_id).unwrap().fn_decl, arg0);
+        let res = match fast_eval {
+            FastEval::Affine { mul, add } => arg0.wrapping_mul(mul).wrapping_add(add),
+            FastEval::General => eval_fn_i64(&self.get_rule_mut(rule_id).unwrap().fn_decl, arg0),
+        };
         let aot_ns = t0.elapsed().as_nanos() as f64;
-        if let Some(r) = self.rules.get_mut(&rule_id) {
+        if let Some(r) = self.get_rule_mut(rule_id) {
             r.last_aot_ns = aot_ns;
         }
         res
@@ -2063,20 +2376,16 @@ pub extern "C" fn pran_adaptive_new(
     param_a_milli: i64,
     param_b_milli: i64,
 ) -> i64 {
-    let h = NEXT_ADAPTIVE_HANDLE.fetch_add(1, Ordering::Relaxed);
-    let mut rt = AdaptiveRuntime::new(
+    let mut rt = Box::new(AdaptiveRuntime::new(
         policy_id,
         cache_cap.max(0) as usize,
         param_a_milli,
         param_b_milli,
-    );
+    ));
     if let Some(&(live, cycles)) = GC_SHADOW_HOOKS.get() {
         rt.set_gc_hooks(live, cycles);
     }
-    if let Ok(mut map) = adaptive_handles().lock() {
-        map.insert(h, rt);
-    }
-    h
+    Box::into_raw(rt) as usize as i64
 }
 
 pub extern "C" fn pran_adaptive_register_rule(
@@ -2085,23 +2394,15 @@ pub extern "C" fn pran_adaptive_register_rule(
     src_cstr: *const i8,
     work_units: i64,
 ) -> i64 {
-    if src_cstr.is_null() {
+    if handle == 0 || src_cstr.is_null() {
         return 0;
     }
     let src = match unsafe { CStr::from_ptr(src_cstr) }.to_str() {
         Ok(s) => s,
         Err(_) => return 0,
     };
-    if let Ok(mut map) = adaptive_handles().lock() {
-        if let Some(rt) = map.get_mut(&handle) {
-            return if rt.register_rule(rule_id, src, work_units) {
-                1
-            } else {
-                0
-            };
-        }
-    }
-    0
+    let rt = unsafe { &mut *(handle as usize as *mut AdaptiveRuntime) };
+    if rt.register_rule(rule_id, src, work_units) { 1 } else { 0 }
 }
 
 pub extern "C" fn pran_adaptive_exec(
@@ -2111,25 +2412,23 @@ pub extern "C" fn pran_adaptive_exec(
     now_us: i64,
     horizon_b_milli: i64,
 ) -> i64 {
-    if let Ok(mut map) = adaptive_handles().lock() {
-        if let Some(rt) = map.get_mut(&handle) {
-            return rt.exec(rule_id, arg0, now_us, horizon_b_milli);
-        }
+    if handle == 0 {
+        return 0;
     }
-    0
+    let rt = unsafe { &mut *(handle as usize as *mut AdaptiveRuntime) };
+    rt.exec(rule_id, arg0, now_us, horizon_b_milli)
 }
 
 pub extern "C" fn pran_adaptive_stats(handle: i64, stat_kind: i64) -> i64 {
-    if let Ok(map) = adaptive_handles().lock() {
-        if let Some(rt) = map.get(&handle) {
-            return rt.stat(stat_kind);
-        }
+    if handle == 0 {
+        return 0;
     }
-    0
+    let rt = unsafe { &*(handle as usize as *const AdaptiveRuntime) };
+    rt.stat(stat_kind)
 }
 
 pub extern "C" fn pran_adaptive_destroy(handle: i64) {
-    if let Ok(mut map) = adaptive_handles().lock() {
-        map.remove(&handle);
+    if handle != 0 {
+        unsafe { drop(Box::from_raw(handle as usize as *mut AdaptiveRuntime)); }
     }
 }
