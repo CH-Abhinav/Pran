@@ -27,3 +27,19 @@ pfun pool_live(p: ptr) -> i64 {
 pfun pool_destroy(p: ptr) {
     pran_pool_destroy(p)
 }
+
+pub struct Pool {
+    pub handle: ptr,
+}
+
+impl Pool {
+    new(capacity: i64 = 64, slot_bytes: i64 = 32) -> Pool {
+        Pool { handle: pool_new(capacity, slot_bytes) }
+    }
+    pfun alloc(in self) -> i64 { pool_alloc(self.handle) }
+    pfun free(in self, h: i64) -> i64 { pool_free(self.handle, h) }
+    pfun get(in self, h: i64, off: i64 = 0) -> i64 { pool_get(self.handle, h, off) }
+    pfun set(in self, h: i64, off: i64, val: i64) -> i64 { pool_set(self.handle, h, off, val) }
+    pfun live(in self) -> i64 { pool_live(self.handle) }
+    pfun destroy(in self) { pool_destroy(self.handle) }
+}

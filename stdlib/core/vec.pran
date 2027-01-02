@@ -115,7 +115,7 @@ pfun vec_u8_free(v: ptr) {
     free_bytes(v)
 }
 
-// 64-bit slot vector (VecF64 — stores raw 64-bit float bit patterns or values)
+// 64-bit slot vector (VecF64 raw flat helpers)
 pfun vec_f64_new(initial_cap: i64) -> ptr { vec_i64_new(initial_cap) }
 pfun vec_f64_push(v: ptr, val: i64) { vec_i64_push(v, val) }
 pfun vec_f64_get(v: ptr, idx: i64) -> i64 { vec_i64_get(v, idx) }
@@ -124,3 +124,53 @@ pfun vec_f64_len(v: ptr) -> i64 { vec_i64_len(v) }
 pfun vec_f64_cap(v: ptr) -> i64 { vec_i64_cap(v) }
 pfun vec_f64_clear(v: ptr) { vec_i64_clear(v) }
 pfun vec_f64_free(v: ptr) { vec_i64_free(v) }
+
+// ── Idiomatic PIR-powered struct + impl wrappers ──
+
+pub struct VecI64 {
+    pub handle: ptr,
+}
+
+impl VecI64 {
+    new(cap: i64 = 8) -> VecI64 {
+        VecI64 { handle: vec_i64_new(cap) }
+    }
+    pfun push(in self, val: i64) { vec_i64_push(self.handle, val) }
+    pfun pop(in self) -> i64 { vec_i64_pop(self.handle) }
+    pfun get(in self, idx: i64) -> i64 { vec_i64_get(self.handle, idx) }
+    pfun set(in self, idx: i64, val: i64) { vec_i64_set(self.handle, idx, val) }
+    pfun len(in self) -> i64 { vec_i64_len(self.handle) }
+    pfun cap(in self) -> i64 { vec_i64_cap(self.handle) }
+    pfun clear(in self) { vec_i64_clear(self.handle) }
+    pfun free(in self) { vec_i64_free(self.handle) }
+}
+
+pub struct VecF64 {
+    pub handle: ptr,
+}
+
+impl VecF64 {
+    new(cap: i64 = 8) -> VecF64 {
+        VecF64 { handle: vec_i64_new(cap) }
+    }
+    pfun push(in self, val: f64) {
+        let len = mem_load_i64(self.handle, 1)
+        let cap = mem_load_i64(self.handle, 2)
+        if len >= cap { vec_i64_grow(self.handle) }
+        let data = mem_load_i64(self.handle, 0)
+        mem_store_f64(data, len, val)
+        mem_store_i64(self.handle, 1, len + 1)
+    }
+    pfun get(in self, idx: i64) -> f64 {
+        let data = mem_load_i64(self.handle, 0)
+        mem_load_f64(data, idx)
+    }
+    pfun set(in self, idx: i64, val: f64) {
+        let data = mem_load_i64(self.handle, 0)
+        mem_store_f64(data, idx, val)
+    }
+    pfun len(in self) -> i64 { mem_load_i64(self.handle, 1) }
+    pfun cap(in self) -> i64 { mem_load_i64(self.handle, 2) }
+    pfun clear(in self) { mem_store_i64(self.handle, 1, 0) }
+    pfun free(in self) { vec_i64_free(self.handle) }
+}

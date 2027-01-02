@@ -26,3 +26,29 @@ pfun rng_range(r: ptr, bound: i64) -> i64 {
 pfun rng_free(r: ptr) {
     free_bytes(r)
 }
+
+// ── Idiomatic PIR-powered Rng struct (uses real `mut self` mutation!) ──
+
+pub struct Rng {
+    pub state: i64,
+}
+
+impl Rng {
+    new(seed: i64 = 1337) -> Rng {
+        Rng { state: seed }
+    }
+    pfun next(mut self) -> i64 {
+        let s = self.state + -7046029254386353131
+        self.state = s
+        var z: i64 = s
+        z = (z ^ (z >> 30)) * -4658895280553007687
+        z = (z ^ (z >> 27)) * -7723592293110705685
+        z ^ (z >> 31)
+    }
+    pfun range(mut self, lo: i64, hi: i64) -> i64 {
+        let span = hi - lo
+        if span <= 0 { return lo }
+        let v = self.next() & 9223372036854775807
+        lo + (v % span)
+    }
+}

@@ -71,6 +71,9 @@ run_pos "pran_exchange (--bundle=jit)" "$PRANC" run examples/adaptive_jit/pran_e
 run_pos "adaptive_laws_jit (--bundle=jit)" "$PRANC" run examples/adaptive_jit/adaptive_laws_jit.pran --bundle=jit
 run_pos "stdlib_tour (--bundle=nogc)" "$PRANC" run examples/systems/stdlib_tour.pran --bundle=nogc --release
 run_pos "stdlib_tour (--bundle=jit-nogc)" "$PRANC" run examples/systems/stdlib_tour.pran --bundle=jit-nogc
+run_pos "ergonomic_demo (--bundle=nogc)" "$PRANC" run examples/basics/ergonomic_demo.pran --bundle=nogc --release
+run_pos "ergonomic_demo (--bundle=jit-nogc)" "$PRANC" run examples/basics/ergonomic_demo.pran --bundle=jit-nogc
+run_pos "PIR emit + run (point_demo.pir)" bash -c "'$PRANC' build examples/basics/point_demo.pran --emit=pir -o /tmp/point_demo.pir && '$PRANC' run /tmp/point_demo.pir"
 run_pos "multi_file (--bundle=nogc)" "$PRANC" run tests/multi_file/main.pran --bundle=nogc --release
 run_pos "multi_file (--bundle=jit-nogc)" "$PRANC" run tests/multi_file/main.pran --bundle=jit-nogc
 

@@ -172,8 +172,14 @@ impl Loader {
         let mut merged_aliases = self.aliases.clone();
         merged_aliases.extend(local_aliases);
         for it in &mut own_items {
-            if let TopItem::Fn(f) = it {
-                rewrite_block_calls(&mut f.body, &merged_aliases, &self.mod_fns);
+            match it {
+                TopItem::Fn(f) => rewrite_block_calls(&mut f.body, &merged_aliases, &self.mod_fns),
+                TopItem::Impl(imp) => {
+                    for m in &mut imp.methods {
+                        rewrite_block_calls(&mut m.body, &merged_aliases, &self.mod_fns);
+                    }
+                }
+                _ => {}
             }
         }
 

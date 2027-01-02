@@ -159,3 +159,22 @@ pfun map_free(m: ptr) {
     free_bytes(mem_load_i64(m, 2))
     free_bytes(m)
 }
+
+// ── Idiomatic PIR-powered FlatMap struct + impl wrapper ──
+
+pub struct FlatMap {
+    pub handle: ptr,
+}
+
+impl FlatMap {
+    new(cap: i64 = 16) -> FlatMap {
+        FlatMap { handle: map_new(cap) }
+    }
+    pfun insert(in self, key: i64, val: i64) { map_insert(self.handle, key, val) }
+    pfun get(in self, key: i64) -> i64 { map_get(self.handle, key) }
+    pfun get_or(in self, key: i64, fallback: i64) -> i64 { map_get_or(self.handle, key, fallback) }
+    pfun contains(in self, key: i64) -> i64 { map_contains(self.handle, key) }
+    pfun remove(in self, key: i64) -> i64 { map_remove(self.handle, key) }
+    pfun len(in self) -> i64 { map_len(self.handle) }
+    pfun free(in self) { map_free(self.handle) }
+}

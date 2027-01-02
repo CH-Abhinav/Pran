@@ -1,10 +1,11 @@
 #![allow(dead_code)]
 pub mod backend;
 pub mod frontend;
+pub mod pir;
 pub mod runtime_laws;
 pub mod tooling;
 
-pub use backend::{cranelift as codegen_cranelift, jvm_lift, llvm as codegen_llvm};
+pub use backend::{cranelift as codegen_cranelift, cranelift_pir, jvm_lift, llvm as codegen_llvm, llvm_pir};
 pub use frontend::{ast, diag, lexer, modules, mono, parser, sema};
 pub use runtime_laws::adaptive;
 pub use tooling::{fmt, lsp, serve};
@@ -14,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
-use codegen_llvm::{CodegenOpts, LlvmCodegen, TargetKind};
+use codegen_llvm::{CodegenOpts, TargetKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Bundle {
@@ -29,6 +30,7 @@ enum EmitKind {
     None,
     Llvm,
     Ast,
+    Pir,
 }
 
 struct Cli {
@@ -125,6 +127,7 @@ fn parse_cli() -> Result<Cli, String> {
             "--check" => prog_args.push("--check".to_string()),
             "--emit=llvm" => emit = EmitKind::Llvm,
             "--emit=ast" => emit = EmitKind::Ast,
+            "--emit=pir" | "--emit=ir" => emit = EmitKind::Pir,
             "--target=wasm" | "--target=wasm32" => {
                 target = TargetKind::Wasm;
                 bundle = Bundle::NoGc;
@@ -531,6 +534,45 @@ fn real_main() -> Result<(), String> {
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| ".".to_string());
 
+    // Direct portable `.pir` execution / verification path (zero source file needed!)
+    if cli.input.ends_with(".pir") {
+        let pir_mod = pir::codec::decode_pir(&src)?;
+        pir::verify_module(&pir_mod)?;
+        if cli.cmd == "check" {
+            if cli.json {
+                println!("[]");
+            } else {
+                println!("PASS [PIR] {} verified ({} functions)", cli.input, pir_mod.functions.len());
+            }
+            return Ok(());
+        }
+        let runtime_c = find_runtime_c();
+        if cli.emit == EmitKind::Llvm {
+            let (ir, _) = llvm_pir::emit_llvm_from_pir(
+                &pir_mod,
+                &[],
+                &CodegenOpts {
+                    target: cli.target,
+                    no_gc,
+                    dev: cli.dev,
+                    fast_math: cli.fast_math,
+                    is_lib: cli.is_lib,
+                },
+            )?;
+            if let Some(ref o) = cli.output {
+                fs::write(o, &ir).map_err(|e| e.to_string())?;
+            } else {
+                print!("{}", ir);
+            }
+            return Ok(());
+        }
+        let code = cranelift_pir::run_jit_pir(&pir_mod, &runtime_c, no_gc, cli.dev)?;
+        if code != 0 {
+            process::exit(code);
+        }
+        return Ok(());
+    }
+
     if cli.cmd == "check" {
         match check_source_to_diag(&cli.input, &src, no_gc, target_gpu, &source_dir) {
             Ok(_) => {
@@ -574,24 +616,41 @@ fn real_main() -> Result<(), String> {
 
     let runtime_c = find_runtime_c();
 
-    // Cranelift JIT path
+    // Unified Pran IR (PIR) middle-end: lower once + verify proofs before ANY backend runs!
+    let pir_mod = pir::lower_program(&mono_prog, cli.dev)?;
+    pir::verify_module(&pir_mod)?;
+
+    if cli.emit == EmitKind::Pir {
+        let encoded = pir::codec::encode_pir(&pir_mod);
+        if let Some(ref o) = cli.output {
+            fs::write(o, &encoded).map_err(|e| e.to_string())?;
+        } else {
+            print!("{}", encoded);
+        }
+        return Ok(());
+    }
+
+    // Typed Cranelift JIT path (consumes verified PIR directly!)
     if matches!(cli.bundle, Bundle::Jit | Bundle::JitNoGc) && cli.emit == EmitKind::None {
-        let code = codegen_cranelift::run_jit(&mono_prog, &runtime_c, no_gc, cli.dev)?;
+        let code = cranelift_pir::run_jit_pir(&pir_mod, &runtime_c, no_gc, cli.dev)?;
         if code != 0 {
             process::exit(code);
         }
         return Ok(());
     }
 
-    // LLVM IR backend path
-    let cg = LlvmCodegen::new(CodegenOpts {
-        target: cli.target,
-        no_gc,
-        dev: cli.dev,
-        fast_math: cli.fast_math,
-        is_lib: cli.is_lib,
-    });
-    let (ir, hdr) = cg.emit_program(&mono_prog, &lifted_jvm)?;
+    // LLVM IR backend path (consumes verified PIR directly!)
+    let (ir, hdr) = llvm_pir::emit_llvm_from_pir(
+        &pir_mod,
+        &lifted_jvm,
+        &CodegenOpts {
+            target: cli.target,
+            no_gc,
+            dev: cli.dev,
+            fast_math: cli.fast_math,
+            is_lib: cli.is_lib,
+        },
+    )?;
 
     if cli.emit == EmitKind::Llvm {
         if let Some(ref o) = cli.output {
@@ -755,6 +814,7 @@ fn real_main() -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::ast::TopItem;
+    use crate::codegen_llvm::LlvmCodegen;
 
     fn sema_check(src: &str, no_gc: bool) -> Result<(), String> {
         let ast = parser::Parser::parse_str(src)?;

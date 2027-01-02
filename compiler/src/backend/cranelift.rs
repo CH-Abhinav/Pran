@@ -574,7 +574,11 @@ pub(crate) fn fn_contains_forbidden_rule_call(blk: &Block) -> bool {
     }) || blk.tail.as_ref().is_some_and(|t| expr_bad(t))
 }
 
-fn ensure_runtime_so(runtime_c: &Path, no_gc: bool) -> Result<PathBuf, String> {
+pub(crate) fn set_gc_shadow_hooks(live: extern "C" fn() -> i64, cycles: extern "C" fn() -> i64) {
+    let _ = GC_SHADOW_HOOKS.set((live, cycles));
+}
+
+pub(crate) fn ensure_runtime_so(runtime_c: &Path, no_gc: bool) -> Result<PathBuf, String> {
     // Prefer precompiled shared runtime shipped beside the `pran` executable (zero gcc needed!)
     if let Some(prebuilt) = crate::find_prebuilt_runtime_shared(no_gc) {
         return Ok(prebuilt);

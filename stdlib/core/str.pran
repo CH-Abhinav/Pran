@@ -122,3 +122,22 @@ pfun str_parse_i64(s: ptr, start: i64, len: i64) -> i64 {
     if neg == 1 { return 0 - val }
     val
 }
+
+// ── Idiomatic PIR-powered StrBuf struct + impl wrapper ──
+
+pub struct StrBuf {
+    pub handle: ptr,
+}
+
+impl StrBuf {
+    new(cap: i64 = 64) -> StrBuf {
+        StrBuf { handle: strbuf_new(cap) }
+    }
+    pfun push_str(in self, s: ptr) { strbuf_push_str(self.handle, s) }
+    pfun push_u8(in self, b: i64) { strbuf_push_u8(self.handle, b) }
+    pfun push_i64(in self, val: i64) { strbuf_push_i64(self.handle, val) }
+    pfun len(in self) -> i64 { strbuf_len(self.handle) }
+    pfun as_str(in self) -> ptr { strbuf_ptr(self.handle) }
+    pfun clear(in self) { strbuf_clear(self.handle) }
+    pfun free(in self) { strbuf_free(self.handle) }
+}

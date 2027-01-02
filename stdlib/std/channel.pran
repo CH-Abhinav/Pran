@@ -5,3 +5,16 @@ pfun chan_send(ch: ptr, val: i64) -> i64 { pran_chan_send(ch, val) }
 pfun chan_recv(ch: ptr) -> i64 { pran_chan_recv(ch) }
 pfun chan_try_recv(ch: ptr, out_val: ptr) -> i64 { pran_chan_try_recv(ch, out_val) }
 pfun chan_destroy(ch: ptr) { pran_chan_destroy(ch) }
+
+pub struct Channel {
+    pub handle: ptr,
+}
+
+impl Channel {
+    new(capacity: i64 = 64) -> Channel {
+        Channel { handle: chan_new(capacity) }
+    }
+    pfun send(in self, val: i64) -> i64 { chan_send(self.handle, val) }
+    pfun recv(in self) -> i64 { chan_recv(self.handle) }
+    pfun destroy(in self) { chan_destroy(self.handle) }
+}

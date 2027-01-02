@@ -1,0 +1,82 @@
+// ergonomic_demo.pran — Flagship PIR parity demo showcasing real f32/f64,
+// structs, impl methods, default constructor args, mut self, and idiomatic stdlib!
+// Works identically on Cranelift JIT (`--bundle=jit-nogc`), LLVM AOT (`--bundle=nogc`),
+// and portable `.pir` bytecode (`pran build --emit=pir -o a.pir && pran run a.pir`).
+
+use core.vec
+use core.map
+use core.str
+use core.rand
+use core.math
+
+struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Point {
+    new(x: f32, y: f32 = 0.0) -> Point {
+        Point { x: x, y: y }
+    }
+
+    pfun length_sq(in self) -> f32 {
+        self.x * self.x + self.y * self.y
+    }
+}
+
+pfun(io) main() {
+    // 1. Real f32 struct + default constructor arg (y = 0.0)
+    let p1 = Point(3.0)
+    let p2 = Point(3.0, 4.0)
+    let l1 = p1.length_sq()
+    let l2 = p2.length_sq()
+    println("Point default={l1} 3-4-5={l2}")
+
+    // 2. Idiomatic VecI64
+    let v = VecI64()
+    v.push(10)
+    v.push(32)
+    let vsum = v.get(0) + v.get(1)
+    let vlen = v.len()
+    v.free()
+    println("VecI64 len={vlen} sum={vsum}")
+
+    // 3. Idiomatic VecF64 (real IEEE-754 f64!)
+    let vf = VecF64()
+    vf.push(1.5)
+    vf.push(2.25)
+    let fsum = vf.get(0) + vf.get(1)
+    vf.free()
+    println("VecF64 sum={fsum}")
+
+    // 4. Idiomatic FlatMap
+    let m = FlatMap()
+    m.insert(7, 42)
+    m.insert(9, 99)
+    let mv = m.get(7)
+    let mc = m.contains(9)
+    m.free()
+    println("FlatMap get7={mv} has9={mc}")
+
+    // 5. Idiomatic StrBuf
+    let sb = StrBuf()
+    sb.push_str("Pran v0.")
+    sb.push_i64(2)
+    let s = sb.as_str()
+    println("StrBuf={s}")
+    sb.free()
+
+    // 6. Idiomatic Rng with `mut self` in-place mutation!
+    var rng = Rng(42)
+    let r1 = rng.next()
+    let r2 = rng.next()
+    let r3 = rng.range(1, 100)
+    let changed = if r1 != r2 { 1 } else { 0 }
+    let in_bounds = if r3 >= 1 && r3 < 100 { 1 } else { 0 }
+    println("Rng changed={changed} in_bounds={in_bounds}")
+
+    // 7. Real f64 core.math (C11 libm via PIR typed ABI)
+    let pw = pow_f64(2.0, 5.0)
+    let fl = floor_f64(3.9)
+    println("math pow={pw} floor={fl}")
+}

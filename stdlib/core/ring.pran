@@ -53,3 +53,17 @@ pfun ring_free(r: ptr) {
     free_bytes(mem_load_i64(r, 0))
     free_bytes(r)
 }
+
+pub struct RingBuf {
+    pub handle: ptr,
+}
+
+impl RingBuf {
+    new(cap: i64 = 16) -> RingBuf {
+        RingBuf { handle: ring_new(cap) }
+    }
+    pfun push(in self, val: i64) -> i64 { ring_push(self.handle, val) }
+    pfun pop(in self) -> i64 { ring_pop(self.handle) }
+    pfun len(in self) -> i64 { ring_len(self.handle) }
+    pfun free(in self) { ring_free(self.handle) }
+}
